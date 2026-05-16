@@ -5,12 +5,30 @@
 
 	let transactions = $state<Transaction[]>([]);
 	let accounts = $state<Account[]>([]);
+	let expenseAccounts = $derived(accounts.filter((a) => a.type === 'expense'));
 	let total = $state(0);
 	let page = $state(1);
 	let loading = $state(true);
 	let payeeCounts = $state<Record<string, number>>({});
 	let selectedAccounts: Record<number, string> = $state({});
 	let bulkPrompt = $state<{ payee: string; account: string; count: number } | null>(null);
+
+	// Keyboard navigation state
+	let focusedIndex = $state(-1);
+
+	function getAccountIndex(txnId: number): number {
+		const selected = selectedAccounts[txnId];
+		if (!selected) return -1;
+		return expenseAccounts.findIndex((a) => a.name === selected);
+	}
+
+	function setAccountByIndex(txnId: number, idx: number) {
+		if (idx >= 0 && idx < expenseAccounts.length) {
+			selectedAccounts[txnId] = expenseAccounts[idx].name;
+		} else {
+			selectedAccounts[txnId] = '';
+		}
+	}
 
 	async function loadReview() {
 		loading = true;
@@ -25,6 +43,7 @@
 		payeeCounts = reviewData.payeeCounts || {};
 		accounts = accountsData;
 		loading = false;
+		focusedIndex = transactions.length > 0 ? 0 : -1;
 	}
 
 	async function categorize(txnId: number) {
@@ -36,7 +55,6 @@
 
 		const samePayeeCount = payeeCounts[txn.payee] || 0;
 
-		// If there are other uncategorized transactions with the same payee, offer bulk apply
 		if (samePayeeCount > 1) {
 			bulkPrompt = { payee: txn.payee, account, count: samePayeeCount };
 			return;
@@ -71,25 +89,74 @@
 
 	async function skipBulk() {
 		if (!bulkPrompt) return;
-		const txn = transactions.find((t) => t.payee === bulkPrompt.payee);
+		const txn = transactions.find((t) => t.payee === bulkPrompt!.payee);
 		if (txn) {
-			await doSingleCategorize(txn.id, bulkPrompt.account);
+			await doSingleCategorize(txn.id, bulkPrompt!.account);
 		}
 		bulkPrompt = null;
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape' && bulkPrompt) {
-			bulkPrompt = null;
+		// Don't capture keys when typing in an input/select
+		const tag = (e.target as HTMLElement).tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+		if (e.key === 'Escape') {
+			if (bulkPrompt) {
+				bulkPrompt = null;
+				return;
+			}
 			return;
 		}
-		if (e.key === 'Enter' && !bulkPrompt) {
-			const first = transactions[0];
-			if (first && selectedAccounts[first.id]) {
-				categorize(first.id);
+
+		// Bulk prompt shortcuts
+		if (bulkPrompt) {
+			if (e.key === 'Enter') {
+				e.preventDefault();
+				doBulkApply();
+			} else if (e.key === ' ') {
+				e.preventDefault();
+				skipBulk();
 			}
+			return;
+		}
+
+		if (transactions.length === 0) return;
+
+		// Allow native select behavior — only intercept when not in a select
+		if (tag === 'SELECT') return;
+
+		if (e.key === 'ArrowDown' || e.key === 'j') {
+			e.preventDefault();
+			focusedIndex = Math.min(focusedIndex + 1, transactions.length - 1);
+		} else if (e.key === 'ArrowUp' || e.key === 'k') {
+			e.preventDefault();
+			focusedIndex = Math.max(focusedIndex - 1, 0);
+		} else if (e.key === 'Tab') {
+			if (focusedIndex < 0) return;
+			e.preventDefault();
+			const txn = transactions[focusedIndex];
+			if (!txn) return;
+			const current = getAccountIndex(txn.id);
+			if (e.shiftKey) {
+				setAccountByIndex(txn.id, current <= 0 ? expenseAccounts.length - 1 : current - 1);
+			} else {
+				setAccountByIndex(txn.id, current >= expenseAccounts.length - 1 ? 0 : current + 1);
+			}
+		} else if (e.key === 'Enter') {
+			if (focusedIndex < 0) return;
+			e.preventDefault();
+			const txn = transactions[focusedIndex];
+			if (txn && selectedAccounts[txn.id]) {
+				categorize(txn.id);
+			}
+		} else if (e.key === '?') {
+			e.preventDefault();
+			showHelp = !showHelp;
 		}
 	}
+
+	let showHelp = $state(false);
 
 	$effect(() => {
 		loadReview();
@@ -101,10 +168,31 @@
 <div class="space-y-6">
 	<div class="flex items-center justify-between">
 		<h1 class="text-3xl font-black" style="font-feature-settings: 'calt'">Review Inbox</h1>
-		{#if total > 0}
-			<Badge variant="warning">{total} uncategorized</Badge>
-		{/if}
+		<div class="flex items-center gap-3">
+			<button
+				onclick={() => (showHelp = !showHelp)}
+				class="text-sm text-[#868685] hover:text-[#0e0f0c] transition-colors"
+			>Keyboard shortcuts</button>
+			{#if total > 0}
+				<Badge variant="warning">{total} uncategorized</Badge>
+			{/if}
+		</div>
 	</div>
+
+	{#if showHelp}
+		<div class="bg-[#f5f5f3] rounded-[16px] p-4 text-sm text-[#454745]">
+			<div class="grid grid-cols-2 gap-x-8 gap-y-1">
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">↑</kbd> <kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">k</kbd> Move up</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">↓</kbd> <kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">j</kbd> Move down</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Tab</kbd> Next category</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Shift+Tab</kbd> Previous category</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Enter</kbd> Confirm / Bulk apply</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Space</kbd> Just this one (bulk prompt)</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Esc</kbd> Dismiss bulk prompt</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">?</kbd> Toggle this help</span>
+			</div>
+		</div>
+	{/if}
 
 	{#if loading}
 		<p class="text-[#868685]">Loading...</p>
@@ -125,7 +213,7 @@
 					</p>
 				</div>
 				<div class="flex gap-2">
-					<Button variant="primary" onclick={doBulkApply}>
+					<Button onclick={doBulkApply}>
 						Apply all ({bulkPrompt.count})
 					</Button>
 					<Button variant="secondary" onclick={skipBulk}>
@@ -136,13 +224,19 @@
 		{/if}
 
 		<div class="space-y-3">
-			{#each transactions as txn}
+			{#each transactions as txn, i}
 				{@const siblingCount = payeeCounts[txn.payee] || 1}
+				{@const focused = i === focusedIndex}
 				<div
-					class="bg-white rounded-[16px] border border-[rgba(14,15,12,0.12)] p-4 flex items-center gap-4"
+					class="bg-white rounded-[16px] border p-4 flex items-center gap-4 transition-colors {focused
+						? 'border-[#9fe870] ring-2 ring-[rgba(159,232,112,0.3)]'
+						: 'border-[rgba(14,15,12,0.12)]'}"
 				>
 					<div class="flex-1 min-w-0">
 						<div class="flex items-center gap-3">
+							{#if focused}
+								<span class="w-1.5 h-1.5 rounded-full bg-[#9fe870]"></span>
+							{/if}
 							<span class="font-semibold text-[#0e0f0c]">{txn.payee}</span>
 							<span class="text-sm text-[#868685]">{txn.date}</span>
 							{#if siblingCount > 1}
@@ -164,14 +258,14 @@
 						<select
 							class="rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
 							bind:value={selectedAccounts[txn.id]}
+							onfocus={() => (focusedIndex = i)}
 						>
 							<option value="">Select category...</option>
-							{#each accounts.filter((a) => a.type === 'expense') as account}
+							{#each expenseAccounts as account}
 								<option value={account.name}>{account.name}</option>
 							{/each}
 						</select>
 						<Button
-							variant="primary"
 							disabled={!selectedAccounts[txn.id]}
 							onclick={() => categorize(txn.id)}
 						>
