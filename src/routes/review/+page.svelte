@@ -21,9 +21,6 @@
 	// Rule tweaking state
 	let rulePrompt = $state<{ txnId: number; payee: string; account: string; pattern: string } | null>(null);
 
-	// Rule tweaking state
-	let rulePrompt = $state<{ txnId: number; payee: string; account: string; pattern: string } | null>(null);
-
 	// Keyboard navigation state
 	let focusedIndex = $state(-1);
 
