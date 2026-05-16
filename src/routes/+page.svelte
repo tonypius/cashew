@@ -1,50 +1,147 @@
 <script lang="ts">
 	import Card from '$lib/components/ui/Card.svelte';
-	import type { StatsResult } from '$lib/types';
+	import AreaChart from '$lib/components/charts/AreaChart.svelte';
+	import BarChart from '$lib/components/charts/BarChart.svelte';
+	import DoughnutChart from '$lib/components/charts/DoughnutChart.svelte';
 
-	let stats = $state<StatsResult | null>(null);
+	interface DashboardData {
+		stats: { netWorth: number; monthIncome: number; monthExpenses: number; uncategorized: number };
+		netWorth: { date: string; value: number }[];
+		cashFlow: { month: string; income: number; expenses: number }[];
+		categories: { account: string; amount: number }[];
+		vendors: { payee: string; total: number; count: number }[];
+	}
 
-	async function loadStats() {
-		const res = await fetch('/api/stats');
-		stats = await res.json();
+	let data = $state<DashboardData | null>(null);
+	let months = $state(6);
+	let vendorSearch = $state('');
+	let loading = $state(true);
+
+	function formatINR(paisa: number): string {
+		const abs = Math.abs(paisa);
+		const formatted = (abs / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+		return (paisa < 0 ? '-' : '') + '₹' + formatted;
+	}
+
+	async function loadDashboard() {
+		loading = true;
+		const res = await fetch(`/api/dashboard?months=${months}`);
+		data = await res.json();
+		loading = false;
 	}
 
 	$effect(() => {
-		loadStats();
+		loadDashboard();
 	});
+
+	let filteredVendors = $derived(
+		data
+			? data.vendors.filter((v) =>
+					v.payee.toLowerCase().includes(vendorSearch.toLowerCase())
+				)
+			: []
+	);
 </script>
 
 <div class="space-y-6">
-	<h1 class="text-3xl font-black" style="font-feature-settings: 'calt'">Cashew</h1>
-
-	<div class="grid grid-cols-3 gap-6">
-		<Card>
-			<p class="text-sm text-[#868685]">Total Transactions</p>
-			<p class="text-3xl font-bold text-[#0e0f0c] mt-1">{stats?.totalTransactions || 0}</p>
-		</Card>
-		<Card>
-			<p class="text-sm text-[#868685]">Accounts</p>
-			<p class="text-3xl font-bold text-[#0e0f0c] mt-1">{stats?.totalAccounts || 0}</p>
-		</Card>
-		<Card>
-			<p class="text-sm text-[#868685]">Needs Review</p>
-			<p class="text-3xl font-bold text-[#856404] mt-1">{stats?.uncategorized || 0}</p>
-		</Card>
+	<div class="flex items-center justify-between">
+		<h1 class="text-3xl font-black" style="font-feature-settings: 'calt'">Dashboard</h1>
+		<select
+			bind:value={months}
+			onchange={loadDashboard}
+			class="rounded-full border border-[rgba(14,15,12,0.12)] px-4 py-2 text-sm font-medium text-[#454745]"
+		>
+			<option value={3}>Last 3 months</option>
+			<option value={6}>Last 6 months</option>
+			<option value={12}>Last 12 months</option>
+			<option value={0}>All time</option>
+		</select>
 	</div>
 
-	{#if stats?.uncategorized && stats.uncategorized > 0}
-		<a href="/review" class="inline-block mt-4">
-			<button
-				class="bg-[#9fe870] text-[#163300] font-semibold rounded-full px-5 py-2 hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-			>
-				Review {stats.uncategorized} uncategorized transactions
-			</button>
-		</a>
-	{/if}
+	{#if loading || !data}
+		<p class="text-[#868685]">Loading...</p>
+	{:else}
+		<div class="grid grid-cols-4 gap-4">
+			<Card>
+				<p class="text-sm text-[#868685]">Net Worth</p>
+				<p class="text-2xl font-bold text-[#0e0f0c] mt-1">{formatINR(data.stats.netWorth)}</p>
+			</Card>
+			<Card>
+				<p class="text-sm text-[#868685]">This Month Income</p>
+				<p class="text-2xl font-bold text-[#054d28] mt-1">{formatINR(data.stats.monthIncome)}</p>
+			</Card>
+			<Card>
+				<p class="text-sm text-[#868685]">This Month Expenses</p>
+				<p class="text-2xl font-bold text-[#d03238] mt-1">{formatINR(data.stats.monthExpenses)}</p>
+			</Card>
+			<Card>
+				<p class="text-sm text-[#868685]">Needs Review</p>
+				<p class="text-2xl font-bold text-[#856404] mt-1">{data.stats.uncategorized}</p>
+				{#if data.stats.uncategorized > 0}
+					<a href="/review" class="text-sm text-[#9fe870] font-semibold hover:underline">Review now</a>
+				{/if}
+			</Card>
+		</div>
 
-	{#if stats?.dateRange.from}
-		<p class="text-sm text-[#868685] mt-4">
-			Data from {stats.dateRange.from} to {stats.dateRange.to}
-		</p>
+		<div class="grid grid-cols-2 gap-6">
+			<Card title="Net Worth Timeline">
+				{#if data.netWorth.length > 0}
+					<AreaChart data={data.netWorth} />
+				{:else}
+					<p class="text-[#868685] text-center py-8">No data yet</p>
+				{/if}
+			</Card>
+
+			<Card title="Monthly Cash Flow">
+				{#if data.cashFlow.length > 0}
+					<BarChart data={data.cashFlow} />
+				{:else}
+					<p class="text-[#868685] text-center py-8">No data yet</p>
+				{/if}
+			</Card>
+
+			<Card title="Spending by Category">
+				{#if data.categories.length > 0}
+					<DoughnutChart data={data.categories} />
+				{:else}
+					<p class="text-[#868685] text-center py-8">No data yet</p>
+				{/if}
+			</Card>
+
+			<Card title="Vendor Deep Dive">
+				<div class="space-y-4">
+					<input
+						type="text"
+						placeholder="Search vendors..."
+						bind:value={vendorSearch}
+						class="w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2 text-sm"
+					/>
+					{#if filteredVendors.length > 0}
+						<div class="overflow-y-auto max-h-48">
+							<table class="w-full text-sm">
+								<thead>
+									<tr class="border-b text-left text-[#868685]">
+										<th class="pb-2">Vendor</th>
+										<th class="pb-2 text-right">Total</th>
+										<th class="pb-2 text-right">Txns</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each filteredVendors as vendor}
+										<tr class="border-b border-[rgba(14,15,12,0.06)]">
+											<td class="py-2 font-medium">{vendor.payee}</td>
+											<td class="py-2 text-right">{formatINR(vendor.total)}</td>
+											<td class="py-2 text-right text-[#868685]">{vendor.count}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{:else}
+						<p class="text-[#868685] text-center py-4">No vendors found</p>
+					{/if}
+				</div>
+			</Card>
+		</div>
 	{/if}
 </div>
