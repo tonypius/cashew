@@ -37,6 +37,11 @@ export const BANK_PROFILES: BankProfile[] = [
 		referenceColumn: 'Ref No./Cheque No.',
 		dateFormat: 'dd/MM/yyyy',
 		account: 'Assets:Bank:SBI'
+	},
+	{
+		name: 'Custom',
+		dateFormat: 'dd/MM/yyyy',
+		account: 'Assets:Bank:Unknown'
 	}
 ];
 

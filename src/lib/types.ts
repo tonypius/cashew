@@ -26,10 +26,10 @@ export interface ImportRow {
 
 export interface BankProfile {
 	name: string;
-	dateColumn: string;
-	descriptionColumn: string;
-	debitColumn: string;
-	creditColumn: string;
+	dateColumn?: string;
+	descriptionColumn?: string;
+	debitColumn?: string;
+	creditColumn?: string;
 	referenceColumn?: string;
 	dateFormat: string;
 	account: string;

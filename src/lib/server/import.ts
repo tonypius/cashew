@@ -26,15 +26,15 @@ export function parseCsv(csvContent: string, profile: BankProfile): ImportRow[] 
 
 	return result.data
 		.map((row: any) => {
-			const dateRaw = row[profile.dateColumn]?.trim();
-			const payee = row[profile.descriptionColumn]?.trim();
+			const dateRaw = profile.dateColumn ? row[profile.dateColumn]?.trim() : undefined;
+			const payee = profile.descriptionColumn ? row[profile.descriptionColumn]?.trim() : undefined;
 			if (!dateRaw || !payee) return null;
 
 			return {
 				date: parseIndianDate(dateRaw, profile.dateFormat),
 				payee,
-				debit: toPaisa(row[profile.debitColumn]),
-				credit: toPaisa(row[profile.creditColumn]),
+				debit: profile.debitColumn ? toPaisa(row[profile.debitColumn]) : undefined,
+				credit: profile.creditColumn ? toPaisa(row[profile.creditColumn]) : undefined,
 				reference: profile.referenceColumn ? row[profile.referenceColumn]?.trim() : undefined,
 				raw: row
 			} as ImportRow;

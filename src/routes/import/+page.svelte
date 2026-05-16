@@ -8,22 +8,66 @@
 	let file = $state<File | null>(null);
 	let profileName = $state(BANK_PROFILES[0].name);
 	let importing = $state(false);
-	let step = $state<'upload' | 'preview' | 'done'>('upload');
+	let step = $state<'upload' | 'mapping' | 'preview' | 'done'>('upload');
 	let transactions = $state<ImportRow[]>([]);
 	let duplicates = $state(0);
 	let result = $state<{ categorized: number; review: number } | null>(null);
 
+	// Column mapping state
+	let csvColumns = $state<string[]>([]);
+	let sampleRows = $state<Record<string, string>[]>([]);
+	let totalRows = $state(0);
+	let columnMapping = $state<Record<string, string>>({
+		date: '',
+		description: '',
+		debit: '',
+		credit: '',
+		reference: ''
+	});
+
+	const fieldLabels: Record<string, string> = {
+		date: 'Date',
+		description: 'Description',
+		debit: 'Debit',
+		credit: 'Credit',
+		reference: 'Reference'
+	};
+
 	async function handleFile(f: File) {
 		file = f;
-		await parseFile();
+		await detectColumns();
 	}
 
-	async function parseFile() {
+	async function detectColumns() {
 		if (!file) return;
 		importing = true;
 		const formData = new FormData();
 		formData.append('file', file);
 		formData.append('bankProfile', profileName);
+
+		const res = await fetch('/import', { method: 'POST', body: formData });
+		const data = await res.json();
+
+		csvColumns = data.columns || [];
+		sampleRows = data.sampleRows || [];
+		totalRows = data.totalRows || 0;
+
+		// Apply auto-detected mapping from bank profile
+		if (data.autoMapping) {
+			columnMapping = { ...columnMapping, ...data.autoMapping };
+		}
+
+		step = 'mapping';
+		importing = false;
+	}
+
+	async function parseWithMapping() {
+		if (!file) return;
+		importing = true;
+		const formData = new FormData();
+		formData.append('file', file);
+		formData.append('bankProfile', profileName);
+		formData.append('mapping', JSON.stringify(columnMapping));
 
 		const res = await fetch('/import', { method: 'POST', body: formData });
 		const data = await res.json();
@@ -50,7 +94,19 @@
 		transactions = [];
 		duplicates = 0;
 		result = null;
+		csvColumns = [];
+		sampleRows = [];
+		columnMapping = { date: '', description: '', debit: '', credit: '', reference: '' };
 		step = 'upload';
+	}
+
+	function mappedColumns(): string[] {
+		return Object.values(columnMapping).filter(Boolean);
+	}
+
+	function unmappedColumns(): string[] {
+		const used = new Set(mappedColumns());
+		return csvColumns.filter((c) => !used.has(c));
 	}
 </script>
 
@@ -73,8 +129,74 @@
 				</div>
 				<Dropzone ondrop={handleFile} />
 				{#if importing}
-					<p class="text-sm text-[#868685]">Parsing...</p>
+					<p class="text-sm text-[#868685]">Reading CSV...</p>
 				{/if}
+			</div>
+		</Card>
+	{:else if step === 'mapping'}
+		<Card title="Column Mapping">
+			<p class="text-sm text-[#868685] mb-4">
+				Detected {csvColumns.length} columns, {totalRows} rows. Map each field to the correct CSV column.
+			</p>
+
+			<div class="space-y-3 mb-6">
+				{#each Object.entries(fieldLabels) as [field, label]}
+					<div class="flex items-center gap-3">
+						<label class="w-28 text-sm font-medium text-[#454745]">{label}</label>
+						<select
+							bind:value={columnMapping[field]}
+							class="flex-1 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+						>
+							<option value="">-- skip --</option>
+							{#each csvColumns as col}
+								<option value={col}>{col}</option>
+							{/each}
+						</select>
+						{#if columnMapping[field] && sampleRows.length > 0}
+							<span class="text-xs text-[#868685] max-w-32 truncate">
+								{sampleRows[0][columnMapping[field]] || '(empty)'}
+							</span>
+						{/if}
+					</div>
+				{/each}
+			</div>
+
+			{#if sampleRows.length > 0}
+				<div class="border rounded-[10px] overflow-hidden">
+					<div class="bg-[#f5f5f3] px-3 py-2 text-xs font-medium text-[#868685]">Preview (first 3 rows)</div>
+					<div class="overflow-x-auto">
+						<table class="w-full text-xs">
+							<thead>
+								<tr class="border-b text-left text-[#868685]">
+									{#each csvColumns as col}
+										<th class="px-3 py-1.5 font-medium {columnMapping.date === col || columnMapping.description === col || columnMapping.debit === col || columnMapping.credit === col || columnMapping.reference === col ? 'text-[#054d28]' : ''}">
+										{col}
+										</th>
+									{/each}
+								</tr>
+							</thead>
+							<tbody>
+								{#each sampleRows.slice(0, 3) as row}
+									<tr class="border-b border-[rgba(14,15,12,0.06)]">
+										{#each csvColumns as col}
+											<td class="px-3 py-1.5 text-[#454745] max-w-32 truncate">{row[col] || ''}</td>
+										{/each}
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</div>
+			{/if}
+
+			<div class="flex gap-3 mt-6">
+				<Button
+					onclick={parseWithMapping}
+					disabled={importing || !columnMapping.date || !columnMapping.description}
+				>
+					Parse Transactions ({totalRows} rows)
+				</Button>
+				<Button variant="secondary" onclick={reset}>Cancel</Button>
 			</div>
 		</Card>
 	{:else if step === 'preview'}
