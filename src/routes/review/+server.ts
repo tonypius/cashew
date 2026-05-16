@@ -47,11 +47,75 @@ export const GET: RequestHandler = async ({ url }) => {
 		};
 	});
 
-	return json({ transactions, total });
+	// Count how many uncategorized transactions share each payee
+	const payeeCounts: Record<string, number> = {};
+	const seen = new Set<number>();
+	for (const txn of transactions) {
+		if (!seen.has(txn.id)) {
+			seen.add(txn.id);
+			payeeCounts[txn.payee] = (payeeCounts[txn.payee] || 0) + 1;
+		}
+	}
+
+	return json({ transactions, total, payeeCounts });
 };
 
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json();
+
+	// Bulk apply: categorize all uncategorized transactions for a payee
+	if (body.payee && body.account && !body.transactionId) {
+		const { db } = getAppState();
+
+		const matchingRows = db.prepare(`
+			SELECT DISTINCT t.id, t.date, t.payee, t.state, t.code
+			FROM transactions t
+			JOIN postings p ON p.transaction_id = t.id
+			WHERE t.payee = ? AND p.account = 'Expenses:Uncategorized'
+		`).all(body.payee) as any[];
+
+		if (matchingRows.length === 0) {
+			return json({ error: 'No matching uncategorized transactions' }, { status: 404 });
+		}
+
+		// Generate rule
+		const rule = generateRule(body.payee, body.account);
+		appendRule('data/rules.rules', rule);
+
+		// Process each transaction
+		for (const row of matchingRows) {
+			const postings = db.prepare(
+				'SELECT account, amount, commodity FROM postings WHERE transaction_id = ?'
+			).all(row.id) as any[];
+
+			const newPostings = postings.map((p: any) =>
+				p.account === 'Expenses:Uncategorized'
+					? { ...p, account: body.account }
+					: p
+			);
+
+			const newTxn: Transaction = {
+				id: 0,
+				date: row.date,
+				payee: row.payee,
+				state: 'cleared',
+				code: row.code,
+				postings: newPostings
+			};
+
+			db.prepare('DELETE FROM postings WHERE transaction_id = ?').run(row.id);
+			db.prepare('DELETE FROM transactions WHERE id = ?').run(row.id);
+			insertTransaction(db, newTxn, null);
+		}
+
+		createBackup('data/journal.ledger');
+		rebuildLedger('data/journal.ledger', exportAllTransactions(db));
+		rehydrateDb();
+
+		return json({ ok: true, updated: matchingRows.length, ruleGenerated: true });
+	}
+
+	// Single transaction categorize
 	const { transactionId, account, generateRule: shouldGenerate } = body;
 
 	if (!transactionId || !account) {
@@ -84,7 +148,6 @@ export const POST: RequestHandler = async ({ request }) => {
 		postings: newPostings
 	};
 
-	// Generate rule if requested
 	let ruleGenerated = false;
 	if (shouldGenerate && txnRow.payee) {
 		const rule = generateRule(txnRow.payee, account);
@@ -92,12 +155,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		ruleGenerated = true;
 	}
 
-	// Delete old from DB and insert the corrected one
 	db.prepare('DELETE FROM postings WHERE transaction_id = ?').run(transactionId);
 	db.prepare('DELETE FROM transactions WHERE id = ?').run(transactionId);
 	insertTransaction(db, newTxn, null);
 
-	// Rebuild the ledger from DB state so the old transaction is gone
 	createBackup('data/journal.ledger');
 	rebuildLedger('data/journal.ledger', exportAllTransactions(db));
 	rehydrateDb();

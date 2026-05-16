@@ -8,7 +8,9 @@
 	let total = $state(0);
 	let page = $state(1);
 	let loading = $state(true);
+	let payeeCounts = $state<Record<string, number>>({});
 	let selectedAccounts: Record<number, string> = $state({});
+	let bulkPrompt = $state<{ payee: string; account: string; count: number } | null>(null);
 
 	async function loadReview() {
 		loading = true;
@@ -20,6 +22,7 @@
 		const accountsData = await accountsRes.json();
 		transactions = reviewData.transactions;
 		total = reviewData.total;
+		payeeCounts = reviewData.payeeCounts || {};
 		accounts = accountsData;
 		loading = false;
 	}
@@ -28,19 +31,59 @@
 		const account = selectedAccounts[txnId];
 		if (!account) return;
 
+		const txn = transactions.find((t) => t.id === txnId);
+		if (!txn) return;
+
+		const samePayeeCount = payeeCounts[txn.payee] || 0;
+
+		// If there are other uncategorized transactions with the same payee, offer bulk apply
+		if (samePayeeCount > 1) {
+			bulkPrompt = { payee: txn.payee, account, count: samePayeeCount };
+			return;
+		}
+
+		await doSingleCategorize(txnId, account);
+	}
+
+	async function doSingleCategorize(txnId: number, account: string) {
 		const res = await fetch('/review', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ transactionId: txnId, account, generateRule: true })
 		});
 		if (res.ok) {
-			transactions = transactions.filter((t) => t.id !== txnId);
-			total--;
+			await loadReview();
 		}
 	}
 
+	async function doBulkApply() {
+		if (!bulkPrompt) return;
+		const res = await fetch('/review', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ payee: bulkPrompt.payee, account: bulkPrompt.account })
+		});
+		bulkPrompt = null;
+		if (res.ok) {
+			await loadReview();
+		}
+	}
+
+	async function skipBulk() {
+		if (!bulkPrompt) return;
+		const txn = transactions.find((t) => t.payee === bulkPrompt.payee);
+		if (txn) {
+			await doSingleCategorize(txn.id, bulkPrompt.account);
+		}
+		bulkPrompt = null;
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
+		if (e.key === 'Escape' && bulkPrompt) {
+			bulkPrompt = null;
+			return;
+		}
+		if (e.key === 'Enter' && !bulkPrompt) {
 			const first = transactions[0];
 			if (first && selectedAccounts[first.id]) {
 				categorize(first.id);
@@ -71,8 +114,30 @@
 			<p class="text-[#868685] mt-2">No transactions need review.</p>
 		</div>
 	{:else}
+		{#if bulkPrompt}
+			<div class="bg-[#fafff5] rounded-[16px] border-2 border-[#9fe870] p-4 flex items-center justify-between">
+				<div>
+					<p class="font-semibold text-[#0e0f0c]">
+						{bulkPrompt.count} transactions from "{bulkPrompt.payee}"
+					</p>
+					<p class="text-sm text-[#454745]">
+						Apply <span class="font-medium">{bulkPrompt.account}</span> to all {bulkPrompt.count} transactions?
+					</p>
+				</div>
+				<div class="flex gap-2">
+					<Button variant="primary" onclick={doBulkApply}>
+						Apply all ({bulkPrompt.count})
+					</Button>
+					<Button variant="secondary" onclick={skipBulk}>
+						Just this one
+					</Button>
+				</div>
+			</div>
+		{/if}
+
 		<div class="space-y-3">
 			{#each transactions as txn}
+				{@const siblingCount = payeeCounts[txn.payee] || 1}
 				<div
 					class="bg-white rounded-[16px] border border-[rgba(14,15,12,0.12)] p-4 flex items-center gap-4"
 				>
@@ -80,6 +145,9 @@
 						<div class="flex items-center gap-3">
 							<span class="font-semibold text-[#0e0f0c]">{txn.payee}</span>
 							<span class="text-sm text-[#868685]">{txn.date}</span>
+							{#if siblingCount > 1}
+								<span class="text-xs bg-[#e8ebe6] text-[#454745] rounded-full px-2 py-0.5">+{siblingCount - 1} more</span>
+							{/if}
 						</div>
 						<div class="text-sm text-[#454745] mt-1">
 							{#each txn.postings as posting}
@@ -107,7 +175,11 @@
 							disabled={!selectedAccounts[txn.id]}
 							onclick={() => categorize(txn.id)}
 						>
-							Categorize
+							{#if siblingCount > 1}
+								Categorize all
+							{:else}
+								Categorize
+							{/if}
 						</Button>
 					</div>
 				</div>
