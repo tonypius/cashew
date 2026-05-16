@@ -201,6 +201,34 @@ export function getUncategorizedCount(db: Database.Database): number {
 	return result.c;
 }
 
+export function exportAllTransactions(db: Database.Database): Transaction[] {
+	const rows = db.prepare(`
+		SELECT t.id, t.date, t.payee, t.note, t.state, t.code
+		FROM transactions t
+		ORDER BY t.date ASC, t.id ASC
+	`).all() as any[];
+
+	return rows.map((row) => {
+		const postings = db.prepare(
+			'SELECT account, amount, commodity, note FROM postings WHERE transaction_id = ?'
+		).all(row.id) as Posting[];
+		return {
+			id: row.id,
+			date: row.date,
+			payee: row.payee,
+			note: row.note,
+			state: row.state,
+			code: row.code,
+			postings: postings.map((p) => ({
+				account: p.account,
+				amount: p.amount,
+				commodity: p.commodity,
+				note: p.note || undefined
+			}))
+		};
+	});
+}
+
 export function getStats(db: Database.Database): StatsResult {
 	const totalTxns = (db.prepare('SELECT COUNT(*) as c FROM transactions').get() as any).c;
 	const totalAccounts = (db.prepare('SELECT COUNT(*) as c FROM accounts').get() as any).c;

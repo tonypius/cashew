@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getAppState, rehydrateDb } from '$lib/server/app-state';
-import { queryTransactions, insertTransaction } from '$lib/server/db';
+import { queryTransactions } from '$lib/server/db';
 import { appendTransactions } from '$lib/server/ledger';
 import { createBackup } from '$lib/server/backup';
 
@@ -26,7 +26,6 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: 'Missing required fields' }, { status: 400 });
 	}
 
-	const { db } = getAppState();
 	const txn = {
 		id: 0,
 		date,
@@ -39,11 +38,9 @@ export const POST: RequestHandler = async ({ request }) => {
 		}))
 	};
 
-	const inserted = insertTransaction(db, txn, null);
-
 	createBackup('data/journal.ledger');
-	appendTransactions('data/journal.ledger', [inserted]);
+	appendTransactions('data/journal.ledger', [txn]);
 	rehydrateDb();
 
-	return json(inserted);
+	return json(txn);
 };

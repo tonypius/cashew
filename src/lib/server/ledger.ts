@@ -1,4 +1,4 @@
-import { readFileSync, appendFileSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'fs';
 import type { Transaction, Posting } from '$lib/types';
 
 interface ParsedTransaction extends Transaction {
@@ -123,4 +123,10 @@ export function formatTransaction(txn: Transaction): string {
 export function appendTransactions(filePath: string, transactions: Transaction[]): void {
 	const content = '\n' + transactions.map(formatTransaction).join('\n');
 	appendFileSync(filePath, content);
+}
+
+export function rebuildLedger(filePath: string, transactions: Transaction[]): void {
+	const header = '; Cashew Journal\n; Rebuilt: ' + new Date().toISOString().slice(0, 10) + '\n\n';
+	const body = transactions.map(formatTransaction).join('\n');
+	writeFileSync(filePath, header + body);
 }

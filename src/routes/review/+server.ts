@@ -3,7 +3,8 @@ import type { RequestHandler } from './$types';
 import { getAppState, rehydrateDb, refreshRules } from '$lib/server/app-state';
 import { generateRule, appendRule } from '$lib/server/rules';
 import { createBackup } from '$lib/server/backup';
-import { appendTransactions } from '$lib/server/ledger';
+import { rebuildLedger } from '$lib/server/ledger';
+import { exportAllTransactions, insertTransaction } from '$lib/server/db';
 import type { Transaction } from '$lib/types';
 
 export const GET: RequestHandler = async ({ url }) => {
@@ -83,6 +84,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		postings: newPostings
 	};
 
+	// Generate rule if requested
 	let ruleGenerated = false;
 	if (shouldGenerate && txnRow.payee) {
 		const rule = generateRule(txnRow.payee, account);
@@ -90,11 +92,14 @@ export const POST: RequestHandler = async ({ request }) => {
 		ruleGenerated = true;
 	}
 
+	// Delete old from DB and insert the corrected one
 	db.prepare('DELETE FROM postings WHERE transaction_id = ?').run(transactionId);
 	db.prepare('DELETE FROM transactions WHERE id = ?').run(transactionId);
+	insertTransaction(db, newTxn, null);
 
+	// Rebuild the ledger from DB state so the old transaction is gone
 	createBackup('data/journal.ledger');
-	appendTransactions('data/journal.ledger', [newTxn]);
+	rebuildLedger('data/journal.ledger', exportAllTransactions(db));
 	rehydrateDb();
 
 	return json({ ok: true, ruleGenerated });
