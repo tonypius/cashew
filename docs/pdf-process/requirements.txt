@@ -1,0 +1,6 @@
+docling
+pypdf
+python-dotenv
+openpyxl
+pandas
+numpy<2
