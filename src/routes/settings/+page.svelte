@@ -27,6 +27,20 @@
 	let budgets = $state<BudgetItem[]>([]);
 	let budgetInputs = $state<Record<string, string>>({});
 
+	// AI/LLM settings state
+	let aiEnabled = $state(false);
+	let ollamaUrl = $state('http://localhost:11434');
+	let ollamaModel = $state('llama3.2');
+	let confidenceThreshold = $state(0.8);
+	let connected = $state(false);
+	let models = $state<string[]>([]);
+	let testing = $state(false);
+	let settingsLoading = $state(true);
+
+	// PDF password state
+	let pdfPassword = $state('');
+	let pdfPasswordSaved = $state(false);
+
 	const prefixes = [
 		{ value: 'Assets', label: 'Assets', color: 'text-[#054d28]' },
 		{ value: 'Liabilities', label: 'Liabilities', color: 'text-[#856404]' },
@@ -45,12 +59,59 @@
 	async function loadBudgets() {
 		const res = await fetch('/api/budgets');
 		budgets = await res.json();
-		// Initialize input values
 		const inputs: Record<string, string> = {};
 		for (const b of budgets) {
 			inputs[b.category] = (b.monthlyLimit / 100).toString();
 		}
 		budgetInputs = inputs;
+	}
+
+	async function loadSettings() {
+		settingsLoading = true;
+		try {
+			const res = await fetch('/api/settings');
+			const data = await res.json();
+			aiEnabled = data.aiEnabled || false;
+			ollamaUrl = data.ollamaUrl || 'http://localhost:11434';
+			ollamaModel = data.ollamaModel || 'llama3.2';
+			confidenceThreshold = data.confidenceThreshold || 0.8;
+			connected = data.connected || false;
+			models = data.models || [];
+			pdfPassword = data.pdfPassword || '';
+		} catch {
+			connected = false;
+		}
+		settingsLoading = false;
+	}
+
+	async function saveAISettings() {
+		await fetch('/api/settings', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				aiEnabled,
+				ollamaUrl,
+				ollamaModel,
+				confidenceThreshold
+			})
+		});
+		await loadSettings();
+	}
+
+	async function testConnection() {
+		testing = true;
+		await saveAISettings();
+		testing = false;
+	}
+
+	async function savePdfPassword() {
+		await fetch('/api/settings', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ pdfPassword })
+		});
+		pdfPasswordSaved = true;
+		setTimeout(() => (pdfPasswordSaved = false), 2000);
 	}
 
 	let groups = $derived(() => {
@@ -137,15 +198,113 @@
 	$effect(() => {
 		loadCategories();
 		loadBudgets();
+		loadSettings();
 	});
 </script>
 
 <div class="space-y-6">
 	<h1 class="text-3xl font-black" style="font-feature-settings: 'calt'">Settings</h1>
 
+	{#if settingsLoading}
+		<p class="text-[#868685]">Loading...</p>
+	{:else}
+		<Card title="AI Categorization">
+			<div class="space-y-4">
+				<div class="flex items-center justify-between">
+					<div>
+						<p class="text-sm font-medium text-[#0e0f0c]">Enable AI auto-categorization</p>
+						<p class="text-xs text-[#868685]">Uses local Ollama to classify transactions and generate smart rules</p>
+					</div>
+					<button
+						onclick={() => { aiEnabled = !aiEnabled; saveAISettings(); }}
+						class="relative w-11 h-6 rounded-full transition-colors {aiEnabled ? 'bg-[#054d28]' : 'bg-[#e8ebe6]'}"
+					>
+						<span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform {aiEnabled ? 'translate-x-5' : ''}"></span>
+					</button>
+				</div>
+
+				<div class="flex items-center gap-3">
+					<span class="w-2 h-2 rounded-full {connected ? 'bg-[#054d28]' : 'bg-[#d03238]'}"></span>
+					<span class="text-sm {connected ? 'text-[#054d28]' : 'text-[#d03238]'}">
+						{connected ? 'Ollama connected' : 'Ollama not reachable'}
+					</span>
+				</div>
+
+				<div>
+					<label class="text-sm font-medium text-[#454745]">Ollama URL</label>
+					<input
+						type="text"
+						bind:value={ollamaUrl}
+						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+						onblur={saveAISettings}
+					/>
+				</div>
+
+				<div>
+					<label class="text-sm font-medium text-[#454745]">Model</label>
+					{#if models.length > 0}
+						<select
+							bind:value={ollamaModel}
+							onchange={saveAISettings}
+							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+						>
+							{#each models as m}
+								<option value={m}>{m}</option>
+							{/each}
+						</select>
+					{:else}
+						<input
+							type="text"
+							bind:value={ollamaModel}
+							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+							onblur={saveAISettings}
+						/>
+					{/if}
+				</div>
+
+				<div>
+					<label class="text-sm font-medium text-[#454745]">
+						Confidence threshold: {Math.round(confidenceThreshold * 100)}%
+					</label>
+					<p class="text-xs text-[#868685] mb-1">AI suggestions below this confidence are ignored</p>
+					<input
+						type="range"
+						min="0.5"
+						max="1"
+						step="0.05"
+						bind:value={confidenceThreshold}
+						onchange={saveAISettings}
+						class="w-full"
+					/>
+				</div>
+
+				<Button variant="secondary" onclick={testConnection} disabled={testing}>
+					{testing ? 'Testing...' : 'Test Connection'}
+				</Button>
+			</div>
+		</Card>
+
+		<Card title="PDF Import">
+			<p class="text-sm text-[#868685] mb-4">
+				Password for encrypted bank statement PDFs. Used only during PDF import.
+			</p>
+			<div class="flex items-center gap-3">
+				<input
+					type="password"
+					bind:value={pdfPassword}
+					placeholder="Enter PDF password"
+					class="flex-1 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+					onkeydown={(e) => e.key === 'Enter' && savePdfPassword()}
+				/>
+				<Button onclick={savePdfPassword}>
+					{pdfPasswordSaved ? 'Saved' : 'Save'}
+				</Button>
+			</div>
+		</Card>
+	{/if}
+
 	<Card title="Categories">
 		<div class="space-y-6">
-			<!-- Add new category -->
 			<div class="flex gap-2 items-end">
 				<div>
 					<label class="text-sm font-medium text-[#454745]">Type</label>
