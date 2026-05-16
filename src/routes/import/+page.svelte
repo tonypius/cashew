@@ -43,6 +43,37 @@
 		if (!file) return;
 		importing = true;
 		parseErrors = [];
+
+		const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+
+		if (isPdf) {
+			const formData = new FormData();
+			formData.append('file', file);
+
+			try {
+				const res = await fetch('/import/pdf', { method: 'POST', body: formData });
+				const data = await res.json();
+
+				if (data.error) {
+					parseErrors = [{ row: 0, message: data.error }];
+					step = 'upload';
+					importing = false;
+					return;
+				}
+
+				csvColumns = data.columns || [];
+				sampleRows = data.sampleRows || [];
+				totalRows = data.totalRows || 0;
+				columnMapping = { date: '', description: '', debit: '', credit: '', reference: '' };
+				step = 'mapping';
+			} catch {
+				parseErrors = [{ row: 0, message: 'PDF extraction failed. Is Docling installed?' }];
+				step = 'upload';
+			}
+			importing = false;
+			return;
+		}
+
 		const formData = new FormData();
 		formData.append('file', file);
 		formData.append('bankProfile', profileName);
@@ -54,7 +85,6 @@
 		sampleRows = data.sampleRows || [];
 		totalRows = data.totalRows || 0;
 
-		// Apply auto-detected mapping from bank profile
 		if (data.autoMapping) {
 			columnMapping = { ...columnMapping, ...data.autoMapping };
 		}
@@ -141,8 +171,9 @@
 					</select>
 				</div>
 				<Dropzone ondrop={handleFile} />
+				<p class="text-xs text-[#868685] mt-1">Accepts CSV and PDF files</p>
 				{#if importing}
-					<p class="text-sm text-[#868685]">Reading CSV...</p>
+					<p class="text-sm text-[#868685]">Reading file...</p>
 				{/if}
 			</div>
 		</Card>
