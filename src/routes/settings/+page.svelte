@@ -216,6 +216,7 @@
 						<p class="text-xs text-[#868685]">Uses local Ollama to classify transactions and generate smart rules</p>
 					</div>
 					<button
+						aria-label="Toggle AI categorization"
 						onclick={() => { aiEnabled = !aiEnabled; saveAISettings(); }}
 						class="relative w-11 h-6 rounded-full transition-colors {aiEnabled ? 'bg-[#054d28]' : 'bg-[#e8ebe6]'}"
 					>
@@ -231,8 +232,9 @@
 				</div>
 
 				<div>
-					<label class="text-sm font-medium text-[#454745]">Ollama URL</label>
+					<label for="ollama-url" class="text-sm font-medium text-[#454745]">Ollama URL</label>
 					<input
+						id="ollama-url"
 						type="text"
 						bind:value={ollamaUrl}
 						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
@@ -241,9 +243,10 @@
 				</div>
 
 				<div>
-					<label class="text-sm font-medium text-[#454745]">Model</label>
+					<label for="ollama-model" class="text-sm font-medium text-[#454745]">Model</label>
 					{#if models.length > 0}
 						<select
+							id="ollama-model"
 							bind:value={ollamaModel}
 							onchange={saveAISettings}
 							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
@@ -254,6 +257,7 @@
 						</select>
 					{:else}
 						<input
+							id="ollama-model"
 							type="text"
 							bind:value={ollamaModel}
 							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
@@ -307,8 +311,9 @@
 		<div class="space-y-6">
 			<div class="flex gap-2 items-end">
 				<div>
-					<label class="text-sm font-medium text-[#454745]">Type</label>
+					<label for="new-type" class="text-sm font-medium text-[#454745]">Type</label>
 					<select
+						id="new-type"
 						bind:value={newPrefix}
 						class="mt-1 block rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
 					>

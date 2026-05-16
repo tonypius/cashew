@@ -22,7 +22,7 @@ const DEFAULTS: AppSettings = {
 
 export function loadSettings(): AppSettings {
 	if (!existsSync(SETTINGS_FILE)) {
-		saveSettings(DEFAULTS);
+		writeFileSync(SETTINGS_FILE, JSON.stringify(DEFAULTS, null, 2));
 		return { ...DEFAULTS };
 	}
 	try {

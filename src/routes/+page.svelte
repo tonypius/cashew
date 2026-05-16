@@ -113,6 +113,12 @@
 					{/each}
 				</div>
 			</Card>
+		{:else}
+			<Card title="Budget vs Actuals (This Month)">
+				<p class="text-sm text-[#868685]">
+					No budgets set yet. <a href="/settings" class="text-[#054d28] font-medium hover:underline">Set budgets in Settings</a> to track spending against your limits.
+				</p>
+			</Card>
 		{/if}
 
 		<div class="grid grid-cols-2 gap-6">
