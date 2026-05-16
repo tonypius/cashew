@@ -5,7 +5,6 @@ import { computeHash } from '$lib/server/duplicate';
 import { matchRule } from '$lib/server/rules';
 import { appendTransactions } from '$lib/server/ledger';
 import { createBackup } from '$lib/server/backup';
-import { appendRule } from '$lib/server/rules';
 import { getAppState, rehydrateDb } from '$lib/server/app-state';
 import { BANK_PROFILES } from '$lib/constants';
 import type { Transaction, ImportRow } from '$lib/types';
@@ -52,7 +51,7 @@ export const POST: RequestHandler = async ({ request }) => {
 				}
 				for (const [profileKey, fieldRole] of profileKeys) {
 					const colName = (profile as any)[profileKey] as string;
-					if (columns.includes(colName)) {
+					if (colName && columns.includes(colName)) {
 						autoMapping![fieldRole] = colName;
 					}
 				}
@@ -78,33 +77,52 @@ export const POST: RequestHandler = async ({ request }) => {
 		transformHeader: (h: string) => h.trim()
 	});
 
-	const transactions: ImportRow[] = parseResult.data
-		.map((row: any) => {
+	const toPaisa = (v: string | undefined) => {
+		if (!v || v.trim() === '') return undefined;
+		const num = parseFloat(v.replace(/,/g, ''));
+		return isNaN(num) ? undefined : Math.round(num * 100);
+	};
+
+	const errors: { row: number; message: string }[] = [];
+	const transactions: ImportRow[] = [];
+
+	parseResult.data.forEach((row: any, idx: number) => {
+		try {
 			const dateRaw = mapping.date ? row[mapping.date]?.trim() : undefined;
 			const payee = mapping.description ? row[mapping.description]?.trim() : undefined;
-			if (!dateRaw || !payee) return null;
+
+			if (!dateRaw || !payee) {
+				if (dateRaw || payee) {
+					errors.push({ row: idx + 1, message: 'Missing date or description' });
+				}
+				return;
+			}
 
 			const parts = dateRaw.split('/');
 			const date = parts.length === 3
 				? `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`
 				: dateRaw;
 
-			const toPaisa = (v: string | undefined) => {
-				if (!v || v.trim() === '') return undefined;
-				const num = parseFloat(v.replace(/,/g, ''));
-				return isNaN(num) ? undefined : Math.round(num * 100);
-			};
+			const debit = toPaisa(mapping.debit ? row[mapping.debit] : undefined);
+			const credit = toPaisa(mapping.credit ? row[mapping.credit] : undefined);
 
-			return {
+			if (!debit && !credit) {
+				errors.push({ row: idx + 1, message: 'No amount found' });
+				return;
+			}
+
+			transactions.push({
 				date,
 				payee,
-				debit: toPaisa(mapping.debit ? row[mapping.debit] : undefined),
-				credit: toPaisa(mapping.credit ? row[mapping.credit] : undefined),
+				debit,
+				credit,
 				reference: mapping.reference ? row[mapping.reference]?.trim() : undefined,
 				raw: row
-			} as ImportRow;
-		})
-		.filter((row): row is ImportRow => row !== null && row.date !== '');
+			});
+		} catch (e) {
+			errors.push({ row: idx + 1, message: String(e) });
+		}
+	});
 
 	// Duplicate detection
 	const { db } = getAppState();
@@ -123,6 +141,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	return json({
 		transactions: newTransactions,
 		duplicates: transactions.length - newTransactions.length,
+		errors: errors.length > 0 ? errors : undefined,
 		profile: profileName
 	});
 };
@@ -194,9 +213,13 @@ export const PUT: RequestHandler = async ({ request }) => {
 		}
 	}
 
-	createBackup('data/journal.ledger');
-	appendTransactions('data/journal.ledger', [...matchedTxns, ...unmatchedTxns]);
-	rehydrateDb();
+	try {
+		createBackup('data/journal.ledger');
+		appendTransactions('data/journal.ledger', [...matchedTxns, ...unmatchedTxns]);
+		rehydrateDb();
+	} catch (e) {
+		return json({ error: `Write failed: ${String(e)}` }, { status: 500 });
+	}
 
 	return json({ categorized, review, rulesGenerated: 0 });
 };

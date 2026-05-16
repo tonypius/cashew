@@ -12,6 +12,7 @@
 	let transactions = $state<ImportRow[]>([]);
 	let duplicates = $state(0);
 	let result = $state<{ categorized: number; review: number } | null>(null);
+	let parseErrors = $state<{ row: number; message: string }[]>([]);
 
 	// Column mapping state
 	let csvColumns = $state<string[]>([]);
@@ -41,6 +42,7 @@
 	async function detectColumns() {
 		if (!file) return;
 		importing = true;
+		parseErrors = [];
 		const formData = new FormData();
 		formData.append('file', file);
 		formData.append('bankProfile', profileName);
@@ -64,6 +66,7 @@
 	async function parseWithMapping() {
 		if (!file) return;
 		importing = true;
+		parseErrors = [];
 		const formData = new FormData();
 		formData.append('file', file);
 		formData.append('bankProfile', profileName);
@@ -73,6 +76,7 @@
 		const data = await res.json();
 		transactions = data.transactions || [];
 		duplicates = data.duplicates || 0;
+		parseErrors = data.errors || [];
 		step = 'preview';
 		importing = false;
 	}
@@ -84,7 +88,15 @@
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ transactions, profileName })
 		});
-		result = await res.json();
+		const data = await res.json();
+
+		if (data.error) {
+			parseErrors = [{ row: 0, message: data.error }];
+			importing = false;
+			return;
+		}
+
+		result = data;
 		step = 'done';
 		importing = false;
 	}
@@ -94,6 +106,7 @@
 		transactions = [];
 		duplicates = 0;
 		result = null;
+		parseErrors = [];
 		csvColumns = [];
 		sampleRows = [];
 		columnMapping = { date: '', description: '', debit: '', credit: '', reference: '' };
@@ -201,6 +214,22 @@
 		</Card>
 	{:else if step === 'preview'}
 		<Card title="Preview">
+			{#if parseErrors.length > 0}
+				<div class="bg-[#fff3cd] rounded-full px-3 py-1 mb-4">
+					<p class="text-sm text-[#856404]">
+						{parseErrors.length} row(s) skipped:
+					</p>
+					<ul class="text-xs text-[#856404] mt-1 space-y-0.5">
+						{#each parseErrors.slice(0, 5) as err}
+							<li>Row {err.row}: {err.message}</li>
+						{/each}
+						{#if parseErrors.length > 5}
+							<li>...and {parseErrors.length - 5} more</li>
+						{/if}
+					</ul>
+				</div>
+			{/if}
+
 			{#if duplicates > 0}
 				<p class="text-sm text-[#856404] bg-[#fff3cd] rounded-full px-3 py-1 mb-4 inline-block">
 					{duplicates} duplicate(s) skipped

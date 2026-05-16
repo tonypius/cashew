@@ -8,6 +8,7 @@
 	let saving = $state(false);
 	let saved = $state(false);
 	let error = $state('');
+	let parseStats = $state<{ transactions: number; warnings: string[] }>({ transactions: 0, warnings: [] });
 
 	async function loadLedger() {
 		loading = true;
@@ -17,6 +18,7 @@
 			const data = await res.json();
 			content = data.content || '';
 			original = content;
+			parseStats = data.parseStats || { transactions: 0, warnings: [] };
 		} catch (e) {
 			error = 'Failed to load ledger file';
 		}
@@ -38,6 +40,7 @@
 				original = content;
 				saved = true;
 				setTimeout(() => (saved = false), 2000);
+				await loadLedger();
 			} else {
 				error = data.error || 'Save failed';
 			}
@@ -75,6 +78,22 @@
 		</div>
 	</div>
 
+	{#if parseStats.warnings.length > 0}
+		<div class="bg-[#fff3cd] rounded-[10px] p-3">
+			<p class="text-sm font-medium text-[#856404]">
+				Parsed {parseStats.transactions} transactions with {parseStats.warnings.length} warning(s):
+			</p>
+			<ul class="text-xs text-[#856404] mt-1 space-y-0.5">
+				{#each parseStats.warnings.slice(0, 5) as warning}
+					<li>{warning}</li>
+				{/each}
+				{#if parseStats.warnings.length > 5}
+					<li>...and {parseStats.warnings.length - 5} more</li>
+				{/if}
+			</ul>
+		</div>
+	{/if}
+
 	<Card>
 		{#if loading}
 			<p class="text-[#868685]">Loading...</p>
@@ -86,7 +105,7 @@
 				placeholder="; Ledger file is empty"
 			></textarea>
 			<p class="text-xs text-[#868685] mt-2">
-				{content.split('\n').length} lines
+				{content.split('\n').length} lines · {parseStats.transactions} transactions
 				{#if dirty}
 					<span class="text-[#856404]"> — unsaved changes</span>
 				{/if}
