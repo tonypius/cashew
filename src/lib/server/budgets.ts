@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join } from 'path';
-import { DATA_DIR } from '$lib/constants';
+import { DATA_DIR } from '$lib/server/paths';
 
 export interface Budget {
 	category: string;

@@ -19,7 +19,7 @@ export const DELETE: RequestHandler = async ({ url }) => {
 	const id = Number(url.searchParams.get('id'));
 	const { rules } = getAppState();
 	const { readFileSync, writeFileSync } = await import('fs');
-	const { RULES_FILE } = await import('$lib/constants');
+	const { RULES_FILE } = await import('$lib/server/paths');
 	const filtered = rules.filter((r) => r.id !== id);
 	const content =
 		'; Cashew categorization rules\n' +

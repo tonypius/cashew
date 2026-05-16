@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join } from 'path';
-import { DATA_DIR } from '$lib/constants';
+import { DATA_DIR } from '$lib/server/paths';
 
 const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
 

@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
-import { BACKUP_DIR } from '$lib/constants';
+import { BACKUP_DIR } from '$lib/server/paths';
 
 export function createBackup(filePath: string): string {
 	if (!existsSync(filePath)) return '';

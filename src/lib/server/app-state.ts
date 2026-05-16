@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { initDb, hydrateFromParsed } from './db';
 import { parseLedger } from './ledger';
 import { parseRules } from './rules';
-import { LEDGER_FILE, RULES_FILE } from '$lib/constants';
+import { LEDGER_FILE, RULES_FILE } from '$lib/server/paths';
 import type { Rule, Transaction } from '$lib/types';
 
 interface ParsedTxn extends Transaction {

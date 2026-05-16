@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { LEDGER_FILE } from '$lib/constants';
+import { LEDGER_FILE } from '$lib/server/paths';
 import { createBackup } from '$lib/server/backup';
 import { rehydrateDb } from '$lib/server/app-state';
 import { parseLedger } from '$lib/server/ledger';
