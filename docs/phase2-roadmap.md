@@ -1,6 +1,6 @@
 # Cashew Phase 2 Roadmap
 
-> Status as of 2026-05-16. All must-haves and 2 nice-to-haves complete.
+> Status as of 2026-05-16. All must-haves, error handling, rule tweaking, and AI features complete.
 
 ## Completed
 
@@ -30,20 +30,19 @@
 | Keyboard navigation (review inbox) | P2 |
 | Error handling (partial import, parse warnings, backup restore) | P2 |
 | Rule tweaking in review (inline regex edit) | P2 |
+| Ollama AI classification (batch categorize, smart rules) | P3 |
+| AI auto-categorize on import | P3 |
+| AI suggestions in review inbox (confidence badges) | P3 |
+| LLM settings panel (model, URL, threshold, connection test) | P3 |
+| PDF import via Docling (table extraction, password support) | P3 |
 
 ## Remaining Nice-to-Haves
 
-### 7. Ollama AI Integration
-Auto-suggest categories via a local LLM running on `localhost:11434`. Batch inference — send all uncategorized transactions in one prompt. Show confidence scores. The rules engine already supports this as a fallback layer.
-
-### 8. Multi-Account Transfer Detection
+### Multi-Account Transfer Detection
 Detect credit card bill payments (e.g., HDFC debit matching ICICI credit). Complex matching logic with many edge cases.
 
-### 9. Transaction Splitting
+### Transaction Splitting
 Split a single imported transaction into multiple categories (e.g., one Amazon bill into Electronics + Groceries). Complex multi-row UI with partial amounts.
 
-### 10. LLM Settings Panel
-Configure Ollama model name and confidence threshold. Only useful once Ollama integration (#7) is built.
-
-### 11. AI Suggestions Display in Review
-Show AI confidence score, suggested regex rule, and color-coded confidence (green/yellow/red) inline in the review inbox. Depends on #7.
+### AI Confidence Training
+Feedback loop: when user corrects an AI suggestion, use it to improve future classifications. Store corrections for few-shot prompting.
