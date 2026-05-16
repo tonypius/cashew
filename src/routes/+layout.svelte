@@ -10,7 +10,8 @@
 		{ href: '/transactions', label: 'Transactions' },
 		{ href: '/review', label: 'Review' },
 		{ href: '/rules', label: 'Rules' },
-		{ href: '/settings', label: 'Settings' }
+		{ href: '/settings', label: 'Settings' },
+		{ href: '/ledger', label: 'Ledger' }
 	];
 </script>
 
