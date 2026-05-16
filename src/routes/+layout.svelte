@@ -9,7 +9,8 @@
 		{ href: '/import', label: 'Import' },
 		{ href: '/transactions', label: 'Transactions' },
 		{ href: '/review', label: 'Review' },
-		{ href: '/rules', label: 'Rules' }
+		{ href: '/rules', label: 'Rules' },
+		{ href: '/settings', label: 'Settings' }
 	];
 </script>
 
