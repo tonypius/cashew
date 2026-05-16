@@ -29,3 +29,4 @@ data/*.bak
 data/backups/*.bak
 data/*.json
 !.gitkeep
+.superpowers/
