@@ -78,9 +78,13 @@ export const POST: RequestHandler = async ({ request }) => {
 			return json({ error: 'No matching uncategorized transactions' }, { status: 404 });
 		}
 
-		// Generate rule
-		const rule = generateRule(body.payee, body.account);
-		appendRule('data/rules.rules', rule);
+		// Generate rule (with optional custom pattern)
+		if (body.customPattern) {
+			appendRule('data/rules.rules', { pattern: body.customPattern, account: body.account });
+		} else {
+			const rule = generateRule(body.payee, body.account);
+			appendRule('data/rules.rules', rule);
+		}
 
 		// Process each transaction
 		for (const row of matchingRows) {
@@ -150,8 +154,12 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	let ruleGenerated = false;
 	if (shouldGenerate && txnRow.payee) {
-		const rule = generateRule(txnRow.payee, account);
-		appendRule('data/rules.rules', rule);
+		if (body.customPattern) {
+			appendRule('data/rules.rules', { pattern: body.customPattern, account });
+		} else {
+			const rule = generateRule(txnRow.payee, account);
+			appendRule('data/rules.rules', rule);
+		}
 		ruleGenerated = true;
 	}
 

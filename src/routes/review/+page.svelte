@@ -13,8 +13,15 @@
 	let selectedAccounts: Record<number, string> = $state({});
 	let bulkPrompt = $state<{ payee: string; account: string; count: number } | null>(null);
 
+	// Rule tweaking state
+	let rulePrompt = $state<{ txnId: number; payee: string; account: string; pattern: string } | null>(null);
+
 	// Keyboard navigation state
 	let focusedIndex = $state(-1);
+
+	function escapeRegex(str: string): string {
+		return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').toLowerCase();
+	}
 
 	function getAccountIndex(txnId: number): number {
 		const selected = selectedAccounts[txnId];
@@ -60,15 +67,45 @@
 			return;
 		}
 
-		await doSingleCategorize(txnId, account);
+		// Show rule tweak prompt
+		rulePrompt = {
+			txnId,
+			payee: txn.payee,
+			account,
+			pattern: escapeRegex(txn.payee)
+		};
 	}
 
-	async function doSingleCategorize(txnId: number, account: string) {
+	async function confirmRule() {
+		if (!rulePrompt) return;
 		const res = await fetch('/review', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ transactionId: txnId, account, generateRule: true })
+			body: JSON.stringify({
+				transactionId: rulePrompt.txnId,
+				account: rulePrompt.account,
+				generateRule: true,
+				customPattern: rulePrompt.pattern
+			})
 		});
+		rulePrompt = null;
+		if (res.ok) {
+			await loadReview();
+		}
+	}
+
+	async function confirmWithoutRule() {
+		if (!rulePrompt) return;
+		const res = await fetch('/review', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				transactionId: rulePrompt.txnId,
+				account: rulePrompt.account,
+				generateRule: false
+			})
+		});
+		rulePrompt = null;
 		if (res.ok) {
 			await loadReview();
 		}
@@ -76,12 +113,28 @@
 
 	async function doBulkApply() {
 		if (!bulkPrompt) return;
+		// Show rule tweak for bulk too
+		rulePrompt = {
+			txnId: 0,
+			payee: bulkPrompt.payee,
+			account: bulkPrompt.account,
+			pattern: escapeRegex(bulkPrompt.payee)
+		};
+		bulkPrompt = null;
+	}
+
+	async function doBulkConfirm() {
+		if (!rulePrompt) return;
 		const res = await fetch('/review', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ payee: bulkPrompt.payee, account: bulkPrompt.account })
+			body: JSON.stringify({
+				payee: rulePrompt.payee,
+				account: rulePrompt.account,
+				customPattern: rulePrompt.pattern
+			})
 		});
-		bulkPrompt = null;
+		rulePrompt = null;
 		if (res.ok) {
 			await loadReview();
 		}
@@ -91,39 +144,41 @@
 		if (!bulkPrompt) return;
 		const txn = transactions.find((t) => t.payee === bulkPrompt!.payee);
 		if (txn) {
-			await doSingleCategorize(txn.id, bulkPrompt!.account);
+			const account = bulkPrompt!.account;
+			const res = await fetch('/review', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ transactionId: txn.id, account, generateRule: true })
+			});
+			if (res.ok) {
+				await loadReview();
+			}
 		}
 		bulkPrompt = null;
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		// Don't capture keys when typing in an input/select
 		const tag = (e.target as HTMLElement).tagName;
 		if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
 		if (e.key === 'Escape') {
-			if (bulkPrompt) {
-				bulkPrompt = null;
-				return;
-			}
+			if (rulePrompt) { rulePrompt = null; return; }
+			if (bulkPrompt) { bulkPrompt = null; return; }
 			return;
 		}
 
-		// Bulk prompt shortcuts
+		if (rulePrompt) {
+			if (e.key === 'Enter') { e.preventDefault(); rulePrompt.txnId ? confirmRule() : doBulkConfirm(); }
+			return;
+		}
+
 		if (bulkPrompt) {
-			if (e.key === 'Enter') {
-				e.preventDefault();
-				doBulkApply();
-			} else if (e.key === ' ') {
-				e.preventDefault();
-				skipBulk();
-			}
+			if (e.key === 'Enter') { e.preventDefault(); doBulkApply(); }
+			else if (e.key === ' ') { e.preventDefault(); skipBulk(); }
 			return;
 		}
 
 		if (transactions.length === 0) return;
-
-		// Allow native select behavior — only intercept when not in a select
 		if (tag === 'SELECT') return;
 
 		if (e.key === 'ArrowDown' || e.key === 'j') {
@@ -186,10 +241,8 @@
 				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">↓</kbd> <kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">j</kbd> Move down</span>
 				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Tab</kbd> Next category</span>
 				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Shift+Tab</kbd> Previous category</span>
-				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Enter</kbd> Confirm / Bulk apply</span>
-				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Space</kbd> Just this one (bulk prompt)</span>
-				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Esc</kbd> Dismiss bulk prompt</span>
-				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">?</kbd> Toggle this help</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Enter</kbd> Confirm</span>
+				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Esc</kbd> Dismiss prompt</span>
 			</div>
 		</div>
 	{/if}
@@ -202,6 +255,44 @@
 			<p class="text-[#868685] mt-2">No transactions need review.</p>
 		</div>
 	{:else}
+		{#if rulePrompt}
+			<div class="bg-[#f5f5f3] rounded-[16px] border border-[rgba(14,15,12,0.12)] p-4 space-y-3">
+				<div class="flex items-center justify-between">
+					<div>
+						<p class="font-semibold text-[#0e0f0c]">
+							{#if rulePrompt.txnId}
+								Categorize "{rulePrompt.payee}"
+							{:else}
+								Bulk apply "{rulePrompt.payee}"
+							{/if}
+							→ <span class="text-[#054d28]">{rulePrompt.account}</span>
+						</p>
+						<p class="text-sm text-[#868685] mt-0.5">Auto-generated rule pattern (editable):</p>
+					</div>
+				</div>
+				<div class="flex items-center gap-2">
+					<code class="flex-1 bg-white rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm font-mono">
+						<input
+							type="text"
+							bind:value={rulePrompt.pattern}
+							class="w-full bg-transparent font-mono text-sm focus:outline-none"
+						/>
+					</code>
+				</div>
+				<div class="flex gap-2">
+					<Button onclick={() => rulePrompt.txnId ? confirmRule() : doBulkConfirm()}>
+						Save rule + categorize
+					</Button>
+					{#if rulePrompt.txnId}
+						<Button variant="secondary" onclick={confirmWithoutRule}>
+							Categorize only (no rule)
+						</Button>
+					{/if}
+					<Button variant="secondary" onclick={() => (rulePrompt = null)}>Cancel</Button>
+				</div>
+			</div>
+		{/if}
+
 		{#if bulkPrompt}
 			<div class="bg-[#fafff5] rounded-[16px] border-2 border-[#9fe870] p-4 flex items-center justify-between">
 				<div>
