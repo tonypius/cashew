@@ -30,43 +30,57 @@ export const POST: RequestHandler = async ({ request }) => {
 	const settings = loadSettings();
 	const pdfPassword = password || settings.pdfPassword || '';
 
-	// Extract tables using Python/Docling
-	const csvContent = await new Promise<string>((resolve, reject) => {
-		const args = [join(process.cwd(), 'scripts', 'pdf-extract.py'), tmpPath];
-		if (pdfPassword) {
-			args.push('--password', pdfPassword);
+	try {
+		// Extract tables using Python/Docling
+		const csvContent = await new Promise<string>((resolve, reject) => {
+			const args = [join(process.cwd(), 'scripts', 'pdf-extract.py'), tmpPath];
+			if (pdfPassword) {
+				args.push('--password', pdfPassword);
+			}
+
+			execFile('python3', args, { timeout: 60000, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+				// Cleanup temp file
+				try { unlinkSync(tmpPath); } catch {}
+
+				if (error) {
+					reject(new Error(stderr || error.message));
+					return;
+				}
+				resolve(stdout);
+			});
+		});
+
+		if (!csvContent.trim()) {
+			return json({ error: 'No tables found in PDF' }, { status: 400 });
 		}
 
-		execFile('python3', args, { timeout: 60000, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-			// Cleanup temp file
-			try { unlinkSync(tmpPath); } catch {}
-
-			if (error) {
-				reject(new Error(stderr || error.message));
-				return;
-			}
-			resolve(stdout);
+		// Parse the extracted CSV using same logic as CSV import
+		const parseResult = Papa.parse(csvContent, {
+			header: true,
+			skipEmptyLines: true,
+			transformHeader: (h: string) => h.trim()
 		});
-	});
 
-	if (!csvContent.trim()) {
-		return json({ error: 'No tables found in PDF' }, { status: 400 });
+		const columns = parseResult.meta.fields || [];
+		const sampleRows = parseResult.data.slice(0, 5);
+
+		return json({
+			columns,
+			sampleRows,
+			autoMapping: null,
+			totalRows: parseResult.data.length
+		});
+	} catch (e) {
+		// Cleanup temp file on error
+		try { unlinkSync(tmpPath); } catch {}
+
+		const message = String(e);
+		if (message.includes('No module named')) {
+			return json({ error: 'PDF extraction dependencies not installed. Run: pip install pypdf docling pandas' }, { status: 500 });
+		}
+		if (message.includes('No tables found')) {
+			return json({ error: 'No tables found in PDF. The file may not contain structured table data.' }, { status: 400 });
+		}
+		return json({ error: `PDF extraction failed: ${message}` }, { status: 500 });
 	}
-
-	// Parse the extracted CSV using same logic as CSV import
-	const parseResult = Papa.parse(csvContent, {
-		header: true,
-		skipEmptyLines: true,
-		transformHeader: (h: string) => h.trim()
-	});
-
-	const columns = parseResult.meta.fields || [];
-	const sampleRows = parseResult.data.slice(0, 5);
-
-	return json({
-		columns,
-		sampleRows,
-		autoMapping: null,
-		totalRows: parseResult.data.length
-	});
 };

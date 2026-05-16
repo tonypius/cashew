@@ -4,8 +4,18 @@ import { loadSettings, saveSettings, isAvailable, listModels } from '$lib/server
 
 export const GET: RequestHandler = async () => {
 	const settings = loadSettings();
-	const connected = await isAvailable(settings.ollamaUrl);
-	const models = connected ? await listModels(settings.ollamaUrl) : [];
+	let connected = false;
+	let models: string[] = [];
+
+	try {
+		connected = await isAvailable(settings.ollamaUrl);
+		if (connected) {
+			models = await listModels(settings.ollamaUrl);
+		}
+	} catch {
+		connected = false;
+	}
+
 	return json({ ...settings, connected, models });
 };
 
