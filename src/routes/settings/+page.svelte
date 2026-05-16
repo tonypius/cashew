@@ -272,6 +272,7 @@
 					</label>
 					<p class="text-xs text-[#868685] mb-1">AI suggestions below this confidence are ignored</p>
 					<input
+						id="confidence"
 						type="range"
 						min="0.5"
 						max="1"
@@ -323,10 +324,11 @@
 					</select>
 				</div>
 				<div class="flex-1">
-					<label class="text-sm font-medium text-[#454745]">Name (e.g. Food:Dining)</label>
+					<label for="new-name" class="text-sm font-medium text-[#454745]">Name (e.g. Food:Dining)</label>
 					<input
 						type="text"
-						bind:value={newName}
+						id="new-name"
+							bind:value={newName}
 						placeholder="Food:Dining"
 						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
 						onkeydown={(e) => e.key === 'Enter' && addNew()}

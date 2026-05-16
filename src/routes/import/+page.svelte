@@ -44,35 +44,8 @@
 		importing = true;
 		parseErrors = [];
 
-		const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
-
-		if (isPdf) {
-			const formData = new FormData();
-			formData.append('file', file);
-
-			try {
-				const res = await fetch('/import/pdf', { method: 'POST', body: formData });
-				const data = await res.json();
-
-				if (data.error) {
-					parseErrors = [{ row: 0, message: data.error }];
-					step = 'upload';
-					importing = false;
-					return;
-				}
-
-				csvColumns = data.columns || [];
-				sampleRows = data.sampleRows || [];
-				totalRows = data.totalRows || 0;
-				columnMapping = { date: '', description: '', debit: '', credit: '', reference: '' };
-				step = 'mapping';
-			} catch {
-				parseErrors = [{ row: 0, message: 'PDF extraction failed. Is Docling installed?' }];
-				step = 'upload';
-			}
-			importing = false;
-			return;
-		}
+		// PDF support disabled until Docling dependencies are installed
+		// See scripts/pdf-extract.py and src/routes/import/pdf/+server.ts
 
 		const formData = new FormData();
 		formData.append('file', file);
@@ -160,8 +133,9 @@
 		<Card>
 			<div class="space-y-4">
 				<div>
-					<label class="text-sm font-medium text-[#454745]">Bank Profile</label>
+					<label for="bank-profile" class="text-sm font-medium text-[#454745]">Bank Profile</label>
 					<select
+							id="bank-profile"
 						bind:value={profileName}
 						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2"
 					>
@@ -171,7 +145,7 @@
 					</select>
 				</div>
 				<Dropzone ondrop={handleFile} />
-				<p class="text-xs text-[#868685] mt-1">Accepts CSV and PDF files</p>
+				<p class="text-xs text-[#868685] mt-1">Accepts CSV files (PDF support coming soon)</p>
 				{#if importing}
 					<p class="text-sm text-[#868685]">Reading file...</p>
 				{/if}
@@ -186,9 +160,10 @@
 			<div class="space-y-3 mb-6">
 				{#each Object.entries(fieldLabels) as [field, label]}
 					<div class="flex items-center gap-3">
-						<label class="w-28 text-sm font-medium text-[#454745]">{label}</label>
+						<label for="map-{field}" class="w-28 text-sm font-medium text-[#454745]">{label}</label>
 						<select
 							bind:value={columnMapping[field]}
+								id="map-{field}"
 							class="flex-1 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
 						>
 							<option value="">-- skip --</option>
