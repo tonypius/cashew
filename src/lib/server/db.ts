@@ -245,3 +245,133 @@ export function getStats(db: Database.Database): StatsResult {
 		dateRange: { from: dateRange?.from_d || null, to: dateRange?.to_d || null }
 	};
 }
+
+export interface DashboardData {
+	stats: {
+		netWorth: number;
+		monthIncome: number;
+		monthExpenses: number;
+		uncategorized: number;
+	};
+	netWorth: { date: string; value: number }[];
+	cashFlow: { month: string; income: number; expenses: number }[];
+	categories: { account: string; amount: number }[];
+	vendors: { payee: string; total: number; count: number }[];
+}
+
+export function getDashboardData(db: Database.Database, months: number): DashboardData {
+	const now = new Date();
+	const dateFrom = months > 0
+		? new Date(now.getFullYear(), now.getMonth() - months + 1, 1).toISOString().slice(0, 10)
+		: null;
+
+	const dateFilter = dateFrom ? ` AND t.date >= '${dateFrom}'` : '';
+
+	const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+	const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+
+	const netWorth = (() => {
+		const assets = (db.prepare(
+			`SELECT COALESCE(SUM(p.amount), 0) as total FROM postings p
+			 JOIN transactions t ON t.id = p.transaction_id
+			 WHERE p.account LIKE 'Assets:%'`
+		).get() as any).total;
+		const liabilities = (db.prepare(
+			`SELECT COALESCE(SUM(p.amount), 0) as total FROM postings p
+			 JOIN transactions t ON t.id = p.transaction_id
+			 WHERE p.account LIKE 'Liabilities:%'`
+		).get() as any).total;
+		return assets - Math.abs(liabilities);
+	})();
+
+	const monthIncome = (db.prepare(
+		`SELECT COALESCE(SUM(ABS(p.amount)), 0) as total FROM postings p
+		 JOIN transactions t ON t.id = p.transaction_id
+		 WHERE p.account LIKE 'Income:%' AND t.date >= ? AND t.date <= ?`
+	).get(monthStart, monthEnd) as any).total;
+
+	const monthExpenses = (db.prepare(
+		`SELECT COALESCE(SUM(p.amount), 0) as total FROM postings p
+		 JOIN transactions t ON t.id = p.transaction_id
+		 WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
+		 AND t.date >= ? AND t.date <= ?`
+	).get(monthStart, monthEnd) as any).total;
+
+	const uncategorized = getUncategorizedCount(db);
+
+	const netWorthRows = db.prepare(`
+		SELECT strftime('%Y-%m', t.date) as month,
+		       SUM(CASE WHEN p.account LIKE 'Assets:%' THEN p.amount ELSE 0 END) -
+		       SUM(CASE WHEN p.account LIKE 'Liabilities:%' THEN ABS(p.amount) ELSE 0 END) as delta
+		FROM postings p
+		JOIN transactions t ON t.id = p.transaction_id
+		WHERE 1=1 ${dateFilter}
+		GROUP BY strftime('%Y-%m', t.date)
+		ORDER BY month ASC
+	`).all() as any[];
+
+	let cumulative = 0;
+	const netWorthSeries = netWorthRows.map((row) => {
+		cumulative += row.delta;
+		return { date: row.month, value: cumulative };
+	});
+
+	const cashFlowRows = db.prepare(`
+		SELECT strftime('%Y-%m', t.date) as month,
+		       SUM(CASE WHEN p.account LIKE 'Income:%' THEN ABS(p.amount) ELSE 0 END) as income,
+		       SUM(CASE WHEN p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized' THEN p.amount ELSE 0 END) as expenses
+		FROM postings p
+		JOIN transactions t ON t.id = p.transaction_id
+		WHERE 1=1 ${dateFilter}
+		GROUP BY strftime('%Y-%m', t.date)
+		ORDER BY month ASC
+	`).all() as any[];
+
+	const cashFlow = cashFlowRows.map((row) => ({
+		month: row.month,
+		income: row.income,
+		expenses: row.expenses
+	}));
+
+	const categoryRows = db.prepare(`
+		SELECT p.account, SUM(p.amount) as amount
+		FROM postings p
+		JOIN transactions t ON t.id = p.transaction_id
+		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
+		${dateFilter}
+		GROUP BY p.account
+		ORDER BY amount DESC
+		LIMIT 8
+	`).all() as any[];
+
+	const categories = categoryRows.map((row) => ({
+		account: row.account,
+		amount: row.amount
+	}));
+
+	const vendorRows = db.prepare(`
+		SELECT t.payee, SUM(CASE WHEN p.amount > 0 AND p.account LIKE 'Expenses:%' THEN p.amount ELSE 0 END) as total,
+		       COUNT(DISTINCT t.id) as count
+		FROM transactions t
+		JOIN postings p ON p.transaction_id = t.id
+		WHERE 1=1 ${dateFilter}
+		GROUP BY t.payee
+		HAVING total > 0
+		ORDER BY total DESC
+		LIMIT 20
+	`).all() as any[];
+
+	const vendors = vendorRows.map((row) => ({
+		payee: row.payee,
+		total: row.total,
+		count: row.count
+	}));
+
+	return {
+		stats: { netWorth, monthIncome, monthExpenses, uncategorized },
+		netWorth: netWorthSeries,
+		cashFlow,
+		categories,
+		vendors
+	};
+}
