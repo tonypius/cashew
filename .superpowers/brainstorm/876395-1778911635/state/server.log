@@ -1,0 +1,4 @@
+{"type":"server-started","port":52721,"host":"127.0.0.1","url_host":"localhost","url":"http://localhost:52721","screen_dir":"/home/ubuntu/cashew/.superpowers/brainstorm/876395-1778911635/content","state_dir":"/home/ubuntu/cashew/.superpowers/brainstorm/876395-1778911635/state"}
+{"type":"screen-added","file":"/home/ubuntu/cashew/.superpowers/brainstorm/876395-1778911635/content/architecture.html"}
+{"type":"screen-added","file":"/home/ubuntu/cashew/.superpowers/brainstorm/876395-1778911635/content/waiting.html"}
+{"type":"server-stopped","reason":"idle timeout"}
