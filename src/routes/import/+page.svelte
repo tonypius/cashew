@@ -11,7 +11,7 @@
 	let step = $state<'upload' | 'mapping' | 'preview' | 'done'>('upload');
 	let transactions = $state<ImportRow[]>([]);
 	let duplicates = $state(0);
-	let result = $state<{ categorized: number; review: number } | null>(null);
+	let result = $state<{ categorized: number; aiCategorized: number; review: number } | null>(null);
 	let parseErrors = $state<{ row: number; message: string }[]>([]);
 
 	// Column mapping state
@@ -281,7 +281,10 @@
 	{:else if step === 'done'}
 		<Card title="Import Complete">
 			<div class="space-y-2">
-				<p class="text-[#054d28]">{result?.categorized || 0} transactions categorized automatically</p>
+				<p class="text-[#054d28]">{result?.categorized || 0} transactions categorized by rules</p>
+				{#if (result?.aiCategorized || 0) > 0}
+					<p class="text-[#054d28]">{result.aiCategorized} transactions categorized by AI</p>
+				{/if}
 				<p class="text-[#856404]">{result?.review || 0} transactions need review</p>
 			</div>
 			<div class="flex gap-3 mt-6">

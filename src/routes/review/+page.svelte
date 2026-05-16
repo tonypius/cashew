@@ -13,6 +13,14 @@
 	let selectedAccounts: Record<number, string> = $state({});
 	let bulkPrompt = $state<{ payee: string; account: string; count: number } | null>(null);
 
+	// AI suggestions state
+	let aiSuggestions = $state<Record<string, { account: string; confidence: number }>>({});
+	let aiLoading = $state(false);
+	let aiEnabled = $state(false);
+
+	// Rule tweaking state
+	let rulePrompt = $state<{ txnId: number; payee: string; account: string; pattern: string } | null>(null);
+
 	// Rule tweaking state
 	let rulePrompt = $state<{ txnId: number; payee: string; account: string; pattern: string } | null>(null);
 
@@ -51,6 +59,53 @@
 		accounts = accountsData;
 		loading = false;
 		focusedIndex = transactions.length > 0 ? 0 : -1;
+
+		// Load AI suggestions in background
+		loadAISuggestions();
+	}
+
+	async function loadAISuggestions() {
+		try {
+			const settingsRes = await fetch('/api/settings');
+			const settingsData = await settingsRes.json();
+			aiEnabled = settingsData.aiEnabled && settingsData.connected;
+		} catch {
+			aiEnabled = false;
+		}
+
+		if (!aiEnabled || transactions.length === 0) return;
+
+		aiLoading = true;
+		try {
+			const uniquePayees = [...new Set(transactions.map((t) => t.payee))];
+			const res = await fetch('/api/ai/suggest', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ payees: uniquePayees })
+			});
+			const data = await res.json();
+			const map: Record<string, { account: string; confidence: number }> = {};
+			for (const s of data.suggestions || []) {
+				map[s.payee] = { account: s.account, confidence: s.confidence };
+			}
+			aiSuggestions = map;
+		} catch {
+			aiSuggestions = {};
+		}
+		aiLoading = false;
+	}
+
+	function aiColor(confidence: number): string {
+		if (confidence >= 0.9) return 'text-[#054d28] bg-[rgba(159,232,112,0.2)]';
+		if (confidence >= 0.7) return 'text-[#856404] bg-[rgba(255,243,205,0.5)]';
+		return 'text-[#454745] bg-[#f5f5f3]';
+	}
+
+	function acceptAISuggestion(txnId: number, payee: string) {
+		const suggestion = aiSuggestions[payee];
+		if (suggestion) {
+			selectedAccounts[txnId] = suggestion.account;
+		}
 	}
 
 	async function categorize(txnId: number) {
@@ -334,6 +389,15 @@
 								<span class="text-xs bg-[#e8ebe6] text-[#454745] rounded-full px-2 py-0.5">+{siblingCount - 1} more</span>
 							{/if}
 						</div>
+						{#if aiSuggestions[txn.payee] && !selectedAccounts[txn.id]}
+							{@const ai = aiSuggestions[txn.payee]}
+							<button
+								onclick={() => acceptAISuggestion(txn.id, txn.payee)}
+								class="mt-1 text-xs rounded-full px-2 py-0.5 {aiColor(ai.confidence)} cursor-pointer hover:opacity-80"
+							>
+								AI: {ai.account.replace('Expenses:', '')} ({Math.round(ai.confidence * 100)}%)
+							</button>
+						{/if}
 						<div class="text-sm text-[#454745] mt-1">
 							{#each txn.postings as posting}
 								{#if posting.amount > 0}

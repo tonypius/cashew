@@ -7,6 +7,7 @@ import { appendTransactions } from '$lib/server/ledger';
 import { createBackup } from '$lib/server/backup';
 import { getAppState, rehydrateDb } from '$lib/server/app-state';
 import { BANK_PROFILES } from '$lib/constants';
+import { classifyTransactions, loadSettings } from '$lib/server/ollama';
 import type { Transaction, ImportRow } from '$lib/types';
 import Papa from 'papaparse';
 
@@ -159,8 +160,9 @@ export const PUT: RequestHandler = async ({ request }) => {
 		return json({ error: 'Unknown bank profile' }, { status: 400 });
 	}
 
-	const { rules } = getAppState();
+	const { rules, db } = getAppState();
 	let categorized = 0;
+	let aiCategorized = 0;
 	let review = 0;
 
 	const matchedTxns: Transaction[] = [];
@@ -190,7 +192,6 @@ export const PUT: RequestHandler = async ({ request }) => {
 				]
 			});
 		} else {
-			review++;
 			unmatchedTxns.push({
 				id: 0,
 				date: row.date,
@@ -213,6 +214,53 @@ export const PUT: RequestHandler = async ({ request }) => {
 		}
 	}
 
+	// AI auto-categorization for unmatched transactions
+	const settings = loadSettings();
+	if (settings.aiEnabled && unmatchedTxns.length > 0) {
+		const uniquePayees = [...new Set(unmatchedTxns.map((t) => t.payee))];
+		const allAccounts = (db.prepare('SELECT name FROM accounts').all() as any[]).map((r) => r.name);
+
+		const aiResults = await classifyTransactions(uniquePayees, allAccounts);
+		const aiMap = new Map(
+			aiResults
+				.filter((r) => r.confidence >= settings.confidenceThreshold && r.account !== 'Expenses:Uncategorized')
+				.map((r) => [r.payee, r.account])
+		);
+
+		const stillUnmatched: Transaction[] = [];
+		for (const txn of unmatchedTxns) {
+			const aiAccount = aiMap.get(txn.payee);
+			if (aiAccount) {
+				aiCategorized++;
+				matchedTxns.push({
+					...txn,
+					state: 'cleared',
+					code: txn.code ? `${txn.code} (ai)` : '(ai)',
+					postings: txn.postings.map((p) =>
+						p.account === 'Expenses:Uncategorized'
+							? { ...p, account: aiAccount }
+							: p
+					)
+				});
+			} else {
+				review++;
+				stillUnmatched.push(txn);
+			}
+		}
+
+		try {
+			createBackup('data/journal.ledger');
+			appendTransactions('data/journal.ledger', [...matchedTxns, ...stillUnmatched]);
+			rehydrateDb();
+		} catch (e) {
+			return json({ error: `Write failed: ${String(e)}` }, { status: 500 });
+		}
+
+		return json({ categorized, aiCategorized, review, rulesGenerated: 0 });
+	}
+
+	review = unmatchedTxns.length;
+
 	try {
 		createBackup('data/journal.ledger');
 		appendTransactions('data/journal.ledger', [...matchedTxns, ...unmatchedTxns]);
@@ -221,5 +269,5 @@ export const PUT: RequestHandler = async ({ request }) => {
 		return json({ error: `Write failed: ${String(e)}` }, { status: 500 });
 	}
 
-	return json({ categorized, review, rulesGenerated: 0 });
+	return json({ categorized, aiCategorized: 0, review, rulesGenerated: 0 });
 };
