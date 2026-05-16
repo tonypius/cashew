@@ -10,6 +10,7 @@
 		cashFlow: { month: string; income: number; expenses: number }[];
 		categories: { account: string; amount: number }[];
 		vendors: { payee: string; total: number; count: number }[];
+		budgets: { category: string; budget: number; spent: number }[];
 	}
 
 	let data = $state<DashboardData | null>(null);
@@ -21,6 +22,12 @@
 		const abs = Math.abs(paisa);
 		const formatted = (abs / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
 		return (paisa < 0 ? '-' : '') + '₹' + formatted;
+	}
+
+	function budgetColor(pct: number): string {
+		if (pct >= 100) return 'bg-[#d03238]';
+		if (pct >= 75) return 'bg-[#856404]';
+		return 'bg-[#054d28]';
 	}
 
 	async function loadDashboard() {
@@ -82,6 +89,31 @@
 				{/if}
 			</Card>
 		</div>
+
+		{#if data.budgets.length > 0}
+			<Card title="Budget vs Actuals (This Month)">
+				<div class="space-y-3">
+					{#each data.budgets as item}
+						{@const pct = Math.round((item.spent / item.budget) * 100)}
+						<div>
+							<div class="flex justify-between text-sm mb-1">
+								<span class="font-medium text-[#0e0f0c]">{item.category.replace('Expenses:', '')}</span>
+								<span class="text-[#868685]">{formatINR(item.spent)} / {formatINR(item.budget)}</span>
+							</div>
+							<div class="h-2 rounded-full bg-[rgba(14,15,12,0.06)] overflow-hidden">
+								<div
+									class="h-full rounded-full {budgetColor(pct)} transition-all"
+									style="width: {Math.min(pct, 100)}%"
+								></div>
+							</div>
+							<div class="text-right text-xs mt-0.5 {pct >= 100 ? 'text-[#d03238] font-semibold' : 'text-[#868685]'}">
+								{pct}%
+							</div>
+						</div>
+					{/each}
+				</div>
+			</Card>
+		{/if}
 
 		<div class="grid grid-cols-2 gap-6">
 			<Card title="Net Worth Timeline">

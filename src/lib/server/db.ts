@@ -257,6 +257,7 @@ export interface DashboardData {
 	cashFlow: { month: string; income: number; expenses: number }[];
 	categories: { account: string; amount: number }[];
 	vendors: { payee: string; total: number; count: number }[];
+	budgets: { category: string; budget: number; spent: number }[];
 }
 
 export function getDashboardData(db: Database.Database, months: number): DashboardData {
@@ -372,6 +373,34 @@ export function getDashboardData(db: Database.Database, months: number): Dashboa
 		netWorth: netWorthSeries,
 		cashFlow,
 		categories,
-		vendors
+		vendors,
+		budgets: []
 	};
-}
+	}
+
+	export function getBudgetComparison(db: Database.Database, budgets: { category: string; monthlyLimit: number }[]): { category: string; budget: number; spent: number }[] {
+		const now = new Date();
+		const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+		const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+
+		const rows = db.prepare(`
+			SELECT p.account, SUM(p.amount) as spent
+			FROM postings p
+			JOIN transactions t ON t.id = p.transaction_id
+			WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
+			AND t.date >= ? AND t.date <= ?
+			GROUP BY p.account
+		`).all(monthStart, monthEnd) as any[];
+
+		const spendMap = new Map(rows.map((r) => [r.account, r.spent]));
+
+		return budgets
+			.filter((b) => b.monthlyLimit > 0)
+			.map((b) => ({
+				category: b.category,
+				budget: b.monthlyLimit,
+				spent: spendMap.get(b.category) || 0
+			}))
+			.sort((a, b) => (b.spent / b.budget) - (a.spent / a.budget));
+	}
+
