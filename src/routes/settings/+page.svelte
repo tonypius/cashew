@@ -30,11 +30,12 @@
 	// AI/LLM settings state
 	let aiEnabled = $state(false);
 	let ollamaUrl = $state('http://localhost:11434');
-	let ollamaModel = $state('llama3.2');
+	let ollamaModel = \$state('qwen2.5-coder:7b-instruct-q8_0');
 	let confidenceThreshold = $state(0.8);
 	let connected = $state(false);
 	let models = $state<string[]>([]);
 	let testing = $state(false);
+	let aiAccuracy = $state<{ total: number; accepted: number; corrected: number; autoPromoted: number } | null>(null);
 	let settingsLoading = $state(true);
 
 	// PDF password state
@@ -73,11 +74,12 @@
 			const data = await res.json();
 			aiEnabled = data.aiEnabled || false;
 			ollamaUrl = data.ollamaUrl || 'http://localhost:11434';
-			ollamaModel = data.ollamaModel || 'llama3.2';
+			ollamaModel = data.ollamaModel || 'qwen2.5-coder:7b-instruct-q8_0';
 			confidenceThreshold = data.confidenceThreshold || 0.8;
 			connected = data.connected || false;
 			models = data.models || [];
 			pdfPassword = data.pdfPassword || '';
+			aiAccuracy = data.aiAccuracy || null;
 		} catch {
 			connected = false;
 		}
@@ -286,6 +288,24 @@
 				<Button variant="secondary" onclick={testConnection} disabled={testing}>
 					{testing ? 'Testing...' : 'Test Connection'}
 				</Button>
+
+				{#if aiAccuracy && aiAccuracy.total > 0}
+					<div class="mt-4 p-3 rounded-[10px] bg-[#f5f5f3] text-sm">
+						<p class="font-medium text-[#0e0f0c] mb-2">AI Accuracy</p>
+						<div class="grid grid-cols-2 gap-2 text-xs text-[#454745]">
+							<div>Total suggestions: <span class="font-medium text-[#0e0f0c]">{aiAccuracy.total}</span></div>
+							<div>Accepted: <span class="font-medium text-[#054d28]">{aiAccuracy.accepted}</span></div>
+							<div>Corrected: <span class="font-medium text-[#d03238]">{aiAccuracy.corrected}</span></div>
+							<div>Auto-promoted: <span class="font-medium text-[#054d28]">{aiAccuracy.autoPromoted}</span></div>
+						</div>
+						{#if aiAccuracy.total > 0}
+							<div class="mt-2 w-full bg-[rgba(14,15,12,0.08)] rounded-full h-2">
+								<div class="bg-[#9fe870] h-2 rounded-full" style="width: {Math.round((aiAccuracy.accepted / aiAccuracy.total) * 100)}%"></div>
+							</div>
+							<p class="text-xs text-[#868685] mt-1">{Math.round((aiAccuracy.accepted / aiAccuracy.total) * 100)}% accuracy</p>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		</Card>
 

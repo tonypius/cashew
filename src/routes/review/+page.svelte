@@ -14,7 +14,7 @@
 	let bulkPrompt = $state<{ payee: string; account: string; count: number } | null>(null);
 
 	// AI suggestions state
-	let aiSuggestions = $state<Record<string, { account: string; confidence: number }>>({});
+	let aiSuggestions = $state<Record<string, { account: string; confidence: number; regexRule: string }>>({});
 	let aiLoading = $state(false);
 	let aiEnabled = $state(false);
 
@@ -81,9 +81,9 @@
 				body: JSON.stringify({ payees: uniquePayees })
 			});
 			const data = await res.json();
-			const map: Record<string, { account: string; confidence: number }> = {};
+			const map: Record<string, { account: string; confidence: number; regexRule: string }> = {};
 			for (const s of data.suggestions || []) {
-				map[s.payee] = { account: s.account, confidence: s.confidence };
+				map[s.payee] = { account: s.account, confidence: s.confidence, regexRule: s.regexRule || '' };
 			}
 			aiSuggestions = map;
 		} catch {
@@ -200,7 +200,7 @@
 			const res = await fetch('/review', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ transactionId: txn.id, account, generateRule: true })
+				body: JSON.stringify({ transactionId: txn.id, payee: txn.payee, account, generateRule: true, aiSuggestion: aiCorrectionPayload(txn.payee) })
 			});
 			if (res.ok) {
 				await loadReview();
@@ -288,7 +288,7 @@
 
 	{#if showHelp}
 		<div class="bg-[#f5f5f3] rounded-[16px] p-4 text-sm text-[#454745]">
-			<div class="grid grid-cols-2 gap-x-8 gap-y-1">
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-1">
 				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">↑</kbd> <kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">k</kbd> Move up</span>
 				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">↓</kbd> <kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">j</kbd> Move down</span>
 				<span><kbd class="bg-white rounded px-1.5 py-0.5 border text-xs font-mono">Tab</kbd> Next category</span>

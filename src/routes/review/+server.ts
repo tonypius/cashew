@@ -5,7 +5,27 @@ import { generateRule, appendRule } from '$lib/server/rules';
 import { createBackup } from '$lib/server/backup';
 import { rebuildLedger } from '$lib/server/ledger';
 import { exportAllTransactions, insertTransaction } from '$lib/server/db';
+import { saveCorrection, loadSettings, classifyTransactions, checkAutoPromotion } from '$lib/server/ollama';
 import type { Transaction } from '$lib/types';
+
+
+function logCorrection(payee: string, userAccount: string, aiSuggestion?: { account: string; confidence: number; regexRule: string }) {
+	if (!aiSuggestion) return;
+	saveCorrection({
+		timestamp: new Date().toISOString(),
+		input: payee,
+		payee,
+		aiCategory: aiSuggestion.account,
+		userCategory: userAccount,
+		accepted: aiSuggestion.account === userAccount
+	});
+
+	// Check auto-promotion: if 3+ accepted, generate permanent rule
+	const autoRule = checkAutoPromotion(payee);
+	if (autoRule) {
+		appendRule('data/rules.rules', autoRule);
+	}
+}
 
 export const GET: RequestHandler = async ({ url }) => {
 	const { db } = getAppState();

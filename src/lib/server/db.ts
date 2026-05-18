@@ -151,7 +151,8 @@ export function queryTransactions(
 				amount: p.amount,
 				commodity: p.commodity,
 				note: p.note || undefined
-			}))
+			})),
+			metadata: row.metadata ? JSON.parse(row.metadata) : undefined
 		};
 	});
 
@@ -203,7 +204,7 @@ export function getUncategorizedCount(db: Database.Database): number {
 
 export function exportAllTransactions(db: Database.Database): Transaction[] {
 	const rows = db.prepare(`
-		SELECT t.id, t.date, t.payee, t.note, t.state, t.code
+		SELECT t.id, t.date, t.payee, t.note, t.state, t.code, t.metadata
 		FROM transactions t
 		ORDER BY t.date ASC, t.id ASC
 	`).all() as any[];
@@ -224,7 +225,8 @@ export function exportAllTransactions(db: Database.Database): Transaction[] {
 				amount: p.amount,
 				commodity: p.commodity,
 				note: p.note || undefined
-			}))
+			})),
+			metadata: row.metadata ? JSON.parse(row.metadata) : undefined
 		};
 	});
 }

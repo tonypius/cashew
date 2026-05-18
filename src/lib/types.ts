@@ -6,6 +6,7 @@ export interface Transaction {
 	state: 'cleared' | 'pending' | 'uncleared';
 	code?: string;
 	postings: Posting[];
+	metadata?: Record<string, any>;
 }
 
 export interface Posting {

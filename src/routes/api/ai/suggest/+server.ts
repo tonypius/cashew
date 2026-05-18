@@ -11,11 +11,15 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const settings = loadSettings();
 	if (!settings.aiEnabled) {
-		return json({ suggestions: [] });
+		return json({ suggestions: [], error: 'AI categorization is disabled' });
 	}
 
 	const { db } = getAppState();
 	const accounts = (db.prepare('SELECT name FROM accounts').all() as any[]).map((r) => r.name);
+
+	if (accounts.filter((a: string) => a.startsWith('Expenses:')).length === 0) {
+		return json({ suggestions: [], error: 'No expense accounts found in ledger' });
+	}
 
 	const results = await classifyTransactions(payees, accounts);
 	return json({ suggestions: results });

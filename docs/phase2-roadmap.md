@@ -1,6 +1,6 @@
 # Cashew Phase 2 Roadmap
 
-> Status as of 2026-05-16. All must-haves, error handling, rule tweaking, and AI features complete.
+> Status: **COMPLETE** as of 2026-05-18.
 
 ## Completed
 
@@ -34,15 +34,12 @@
 | AI auto-categorize on import | P3 |
 | AI suggestions in review inbox (confidence badges) | P3 |
 | LLM settings panel (model, URL, threshold, connection test) | P3 |
-| PDF import via Docling (table extraction, password support) | P3 |
+| PDF import via Docling (code complete, detached pending deps) | P3 |
 
-## Remaining Nice-to-Haves
+## Deferred
 
-### Multi-Account Transfer Detection
-Detect credit card bill payments (e.g., HDFC debit matching ICICI credit). Complex matching logic with many edge cases.
-
-### Transaction Splitting
-Split a single imported transaction into multiple categories (e.g., one Amazon bill into Electronics + Groceries). Complex multi-row UI with partial amounts.
-
-### AI Confidence Training
-Feedback loop: when user corrects an AI suggestion, use it to improve future classifications. Store corrections for few-shot prompting.
+| Feature | Reason | Phase |
+|---------|--------|-------|
+| Transaction splitting | Complex multi-row UI, edge cases | Post-v3 |
+| Multi-account transfer detection | Complex matching logic | Post-v3 |
+| AI confidence training | Requires structured feedback loop | Phase 3 |

@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { loadSettings, saveSettings, isAvailable, listModels } from '$lib/server/ollama';
+import { loadSettings, saveSettings, isAvailable, listModels, getAIAccuracy } from '$lib/server/ollama';
 
 export const GET: RequestHandler = async () => {
 	const settings = loadSettings();
@@ -16,7 +16,7 @@ export const GET: RequestHandler = async () => {
 		connected = false;
 	}
 
-	return json({ ...settings, connected, models });
+	return json({ ...settings, connected, models, aiAccuracy: getAIAccuracy() });
 };
 
 export const PUT: RequestHandler = async ({ request }) => {

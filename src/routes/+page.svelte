@@ -16,8 +16,11 @@
 	let data = $state<DashboardData | null>(null);
 	let months = $state(6);
 	let vendorSearch = $state('');
+	let recurringData = $state<any[]>([]);
+	let anomalies = $state<any[]>([]);
 	let loading = $state(true);
 
+	const middot = '\u00B7';
 	function formatINR(paisa: number): string {
 		const abs = Math.abs(paisa);
 		const formatted = (abs / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
@@ -52,7 +55,7 @@
 
 <div class="space-y-6">
 	<div class="flex items-center justify-between">
-		<h1 class="text-3xl font-black" style="font-feature-settings: 'calt'">Dashboard</h1>
+		<h1 class="text-2xl sm:text-3xl font-black" style="font-feature-settings: 'calt'">Dashboard</h1>
 		<select
 			bind:value={months}
 			onchange={loadDashboard}
@@ -68,7 +71,7 @@
 	{#if loading || !data}
 		<p class="text-[#868685]">Loading...</p>
 	{:else}
-		<div class="grid grid-cols-4 gap-4">
+		<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
 			<Card>
 				<p class="text-sm text-[#868685]">Net Worth</p>
 				<p class="text-2xl font-bold text-[#0e0f0c] mt-1">{formatINR(data.stats.netWorth)}</p>
@@ -121,7 +124,7 @@
 			</Card>
 		{/if}
 
-		<div class="grid grid-cols-2 gap-6">
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
 			<Card title="Net Worth Timeline">
 				{#if data.netWorth.length > 0}
 					<AreaChart data={data.netWorth} />

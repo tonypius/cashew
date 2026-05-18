@@ -7,7 +7,7 @@ import { appendTransactions } from '$lib/server/ledger';
 import { createBackup } from '$lib/server/backup';
 import { getAppState, rehydrateDb } from '$lib/server/app-state';
 import { BANK_PROFILES } from '$lib/constants';
-import { classifyTransactions, loadSettings } from '$lib/server/ollama';
+import { classifyTransactions, loadSettings, saveCorrection } from '$lib/server/ollama';
 import type { Transaction, ImportRow } from '$lib/types';
 import Papa from 'papaparse';
 
@@ -224,13 +224,13 @@ export const PUT: RequestHandler = async ({ request }) => {
 		const aiMap = new Map(
 			aiResults
 				.filter((r) => r.confidence >= settings.confidenceThreshold && r.account !== 'Expenses:Uncategorized')
-				.map((r) => [r.payee, r.account])
+				.map((r) => [r.payee, { account: r.account, regexRule: r.regexRule }])
 		);
 
 		const stillUnmatched: Transaction[] = [];
 		for (const txn of unmatchedTxns) {
-			const aiAccount = aiMap.get(txn.payee);
-			if (aiAccount) {
+			const aiMatch = aiMap.get(txn.payee);
+			if (aiMatch) {
 				aiCategorized++;
 				matchedTxns.push({
 					...txn,
@@ -238,7 +238,7 @@ export const PUT: RequestHandler = async ({ request }) => {
 					code: txn.code ? `${txn.code} (ai)` : '(ai)',
 					postings: txn.postings.map((p) =>
 						p.account === 'Expenses:Uncategorized'
-							? { ...p, account: aiAccount }
+							? { ...p, account: aiMatch.account }
 							: p
 					)
 				});

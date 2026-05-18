@@ -3,6 +3,7 @@ import { join } from 'path';
 import { DATA_DIR } from '$lib/server/paths';
 
 const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
+const CORRECTIONS_FILE = join(DATA_DIR, 'ai-corrections.json');
 
 export interface AppSettings {
 	ollamaUrl: string;
@@ -14,7 +15,7 @@ export interface AppSettings {
 
 const DEFAULTS: AppSettings = {
 	ollamaUrl: 'http://localhost:11434',
-	ollamaModel: 'llama3.2',
+	ollamaModel: 'qwen2.5-coder:7b-instruct-q8_0',
 	aiEnabled: false,
 	confidenceThreshold: 0.8,
 	pdfPassword: ''
@@ -44,6 +45,113 @@ export interface AIClassification {
 	payee: string;
 	account: string;
 	confidence: number;
+	regexRule: string;
+}
+
+export interface AICorrection {
+	timestamp: string;
+	input: string;
+	payee: string;
+	aiCategory: string;
+	userCategory: string;
+	accepted: boolean;
+}
+
+const SYSTEM_PROMPT = `You are a deterministic financial parsing engine. Your job is to classify raw Indian banking transaction strings into specific predefined categories and generate a robust, case-insensitive regular expression (Regex) rule to catch future transactions from the same vendor.
+
+RULES:
+1. You must ONLY output valid JSON. No conversational text, no explanations.
+2. The category MUST be selected from the Allowed Categories list provided below. If you are entirely unsure, use "Expenses:Uncategorized".
+3. The regex_rule must isolate the core vendor name and ignore dynamic data like dates, UPI reference numbers, or exact amounts.
+   - BAD: \`UPI/ZOMATO/12345678\`
+   - GOOD: \`(?i)zomato\`
+   - BAD: \`POS 4567 RELIANCE SMART\`
+   - GOOD: \`(?i)reliance\\s*smart\`
+4. The confidence_score must be an integer between 0 and 100.`;
+
+function buildSchema(allowedCategories: string[]) {
+	return {
+		type: 'object' as const,
+		properties: {
+			results: {
+				type: 'array' as const,
+				items: {
+					type: 'object' as const,
+					properties: {
+						original_transaction: { type: 'string' as const },
+						suggested_category: {
+							type: 'string' as const,
+							enum: allowedCategories
+						},
+						regex_rule: { type: 'string' as const },
+						confidence_score: { type: 'integer' as const, minimum: 0, maximum: 100 }
+					},
+					required: ['original_transaction', 'suggested_category', 'regex_rule', 'confidence_score']
+				}
+			}
+		},
+		required: ['results']
+	};
+}
+
+function loadCorrections(): AICorrection[] {
+	if (!existsSync(CORRECTIONS_FILE)) return [];
+	try {
+		return JSON.parse(readFileSync(CORRECTIONS_FILE, 'utf-8'));
+	} catch {
+		return [];
+	}
+}
+
+export function saveCorrection(correction: AICorrection): { autoPromotedRule: { pattern: string; account: string } | null } {
+	const corrections = loadCorrections();
+	corrections.push(correction);
+	writeFileSync(CORRECTIONS_FILE, JSON.stringify(corrections, null, 2));
+
+	// Check auto-promotion: 3+ accepted AI suggestions for same payee → permanent rule
+	if (correction.accepted) {
+		const payeeAccepts = corrections.filter(
+			(c) => c.payee === correction.payee && c.accepted
+		);
+		if (payeeAccepts.length >= 3 && payeeAccepts.length % 3 === 0) {
+			const lastAccepted = payeeAccepts[payeeAccepts.length - 1];
+			// Use the regex from the most recent AI suggestion that was accepted
+			// Fall back to simple escaped payee name
+			return { autoPromotedRule: null }; // We'll return the rule data via a separate check
+		}
+	}
+
+	return { autoPromotedRule: null };
+}
+
+export function checkAutoPromotion(payee: string): { pattern: string; account: string } | null {
+	const corrections = loadCorrections();
+	const payeeAccepts = corrections.filter(
+		(c) => c.payee === payee && c.accepted
+	);
+
+	// Need exactly 3, 6, 9... accepted (to avoid re-promoting)
+	if (payeeAccepts.length >= 3 && payeeAccepts.length % 3 === 0) {
+		const last = payeeAccepts[payeeAccepts.length - 1];
+		const pattern = payee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').toLowerCase();
+		return { pattern: `(?i)${pattern}`, account: last.userCategory };
+	}
+
+	return null;
+}
+
+function buildFewShotBlock(corrections: AICorrection[]): string {
+	if (corrections.length === 0) return '';
+	const recent = corrections.slice(-20);
+	const examples = recent
+		.map((c) => {
+			if (c.accepted) {
+				return `"${c.input}" → ${c.userCategory} (CORRECT)`;
+			}
+			return `"${c.input}" → NOT ${c.aiCategory}, should be ${c.userCategory} (CORRECTION)`;
+		})
+		.join('\n');
+	return `\n\nLEARN FROM PAST CORRECTIONS:\n${examples}`;
 }
 
 export async function isAvailable(url?: string): Promise<boolean> {
@@ -81,19 +189,17 @@ export async function classifyTransactions(
 	const model = opts?.model || settings.ollamaModel;
 
 	const expenseAccounts = accounts.filter((a) => a.startsWith('Expenses:'));
+	const allowedCategories = [
+		...expenseAccounts,
+		'Expenses:Uncategorized'
+	];
 
-	const prompt = `You are a transaction categorizer for an Indian personal finance app. Given payee names and expense categories, classify each payee into the most appropriate category.
+	const corrections = loadCorrections();
+	const fewShotBlock = buildFewShotBlock(corrections);
 
-Payees:
-${payees.map((p, i) => `${i + 1}. ${p}`).join('\n')}
+	const systemContent = SYSTEM_PROMPT + `\n\nALLOWED CATEGORIES:\n${JSON.stringify(allowedCategories)}` + fewShotBlock;
 
-Categories:
-${expenseAccounts.map((a) => `- ${a}`).join('\n')}
-
-Respond with JSON only, no markdown. Format:
-{"classifications": [{"payee": "...", "account": "...", "confidence": 0.0-1.0}]}
-
-If unsure, use "Expenses:Uncategorized" with low confidence.`;
+	const userContent = `Classify the following transactions:\n${payees.map((p, i) => `${i + 1}. ${p}`).join('\n')}`;
 
 	try {
 		const res = await fetch(`${url}/api/chat`, {
@@ -101,38 +207,38 @@ If unsure, use "Expenses:Uncategorized" with low confidence.`;
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
 				model,
-				messages: [{ role: 'user', content: prompt }],
-				stream: false,
-				format: {
-					type: 'object',
-					properties: {
-						classifications: {
-							type: 'array',
-							items: {
-								type: 'object',
-								properties: {
-									payee: { type: 'string' },
-									account: { type: 'string' },
-									confidence: { type: 'number' }
-								},
-								required: ['payee', 'account', 'confidence']
-							}
-						}
-					},
-					required: ['classifications']
+				messages: [
+					{ role: 'system', content: systemContent },
+					{ role: 'user', content: userContent }
+				],
+				format: buildSchema(allowedCategories),
+				options: {
+					temperature: 0.0,
+					num_ctx: 2048,
+					keep_alive: '5m'
 				}
 			}),
 			signal: AbortSignal.timeout(30000)
 		});
+
+		if (!res.ok) {
+			const errText = await res.text().catch(() => '');
+			throw new Error(`Ollama returned ${res.status}: ${errText}`);
+		}
 
 		const data = await res.json();
 		const content = data.message?.content;
 		if (!content) return [];
 
 		const parsed = JSON.parse(content);
-		return (parsed.classifications || []).filter(
-			(c: AIClassification) => c.account && c.account.startsWith('Expenses:')
-		);
+		return (parsed.results || [])
+			.filter((r: any) => r.suggested_category && r.suggested_category.startsWith('Expenses:'))
+			.map((r: any) => ({
+				payee: r.original_transaction,
+				account: r.suggested_category,
+				confidence: (r.confidence_score ?? 0) / 100,
+				regexRule: r.regex_rule || ''
+			}));
 	} catch {
 		return [];
 	}
@@ -147,16 +253,15 @@ export async function suggestRule(
 	const url = opts?.url || settings.ollamaUrl;
 	const model = opts?.model || settings.ollamaModel;
 
-	const prompt = `Given the payee name "${payee}", suggest a single regex pattern that would match this and similar variations (e.g., abbreviations, extra suffixes, case variations).
+	const prompt = `Given the payee name "${payee}", suggest a single regex pattern that would match this and similar variations.
 
-Respond with JSON only: {"pattern": "regex_string"}
+Rules:
+- Isolate the core vendor name, ignore dates, UPI refs, amounts
+- Use (?i) prefix for case-insensitive matching
+- BAD: UPI/ZOMATO/12345678
+- GOOD: (?i)zomato
 
-Examples:
-- "SWIGGY ORDER #1234" → {"pattern": "swiggy"}
-- "Amazon Retail India" → {"pattern": "amazon.*"}
-- "Netflix Subscription" → {"pattern": "netflix"}
-
-The pattern should be case-insensitive. Keep it simple and broad enough to catch variants.`;
+Respond with JSON only: {"pattern": "regex_string"}`;
 
 	try {
 		const res = await fetch(`${url}/api/chat`, {
@@ -172,6 +277,11 @@ The pattern should be case-insensitive. Keep it simple and broad enough to catch
 						pattern: { type: 'string' }
 					},
 					required: ['pattern']
+				},
+				options: {
+					temperature: 0.0,
+					num_ctx: 1024,
+					keep_alive: '5m'
 				}
 			}),
 			signal: AbortSignal.timeout(10000)
@@ -182,7 +292,6 @@ The pattern should be case-insensitive. Keep it simple and broad enough to catch
 		if (!content) return null;
 
 		const parsed = JSON.parse(content);
-		// Validate it's a valid regex
 		new RegExp(parsed.pattern);
 		return parsed.pattern;
 	} catch {
@@ -202,12 +311,14 @@ export async function batchSuggestRules(
 
 	const prompt = `Given these payee names, suggest one regex pattern per unique payee that would match it and similar variations.
 
+Rules:
+- Isolate the core vendor name, ignore dates, UPI refs, amounts
+- Use (?i) prefix for case-insensitive matching
+
 Payees:
 ${payees.map((p, i) => `${i + 1}. ${p}`).join('\n')}
 
-Respond with JSON only: {"rules": {"PAYEE_NAME": "regex_pattern", ...}}
-
-The patterns should be case-insensitive and broad enough to catch variants.`;
+Respond with JSON only: {"rules": {"PAYEE_NAME": "regex_pattern", ...}}`;
 
 	try {
 		const res = await fetch(`${url}/api/chat`, {
@@ -226,6 +337,11 @@ The patterns should be case-insensitive and broad enough to catch variants.`;
 						}
 					},
 					required: ['rules']
+				},
+				options: {
+					temperature: 0.0,
+					num_ctx: 2048,
+					keep_alive: '5m'
 				}
 			}),
 			signal: AbortSignal.timeout(15000)
@@ -240,4 +356,27 @@ The patterns should be case-insensitive and broad enough to catch variants.`;
 	} catch {
 		return {};
 	}
+}
+
+export function getAIAccuracy(): {
+	total: number;
+	accepted: number;
+	corrected: number;
+	autoPromoted: number;
+} {
+	const corrections = loadCorrections();
+	const total = corrections.length;
+	const accepted = corrections.filter((c) => c.accepted).length;
+	const corrected = corrections.filter((c) => !c.accepted).length;
+
+	// Count auto-promoted: payees with 3+ accepts where AI was right
+	const payeeAcceptCounts: Record<string, number> = {};
+	for (const c of corrections) {
+		if (c.accepted) {
+			payeeAcceptCounts[c.payee] = (payeeAcceptCounts[c.payee] || 0) + 1;
+		}
+	}
+	const autoPromoted = Object.values(payeeAcceptCounts).filter((n) => n >= 3).length;
+
+	return { total, accepted, corrected, autoPromoted };
 }

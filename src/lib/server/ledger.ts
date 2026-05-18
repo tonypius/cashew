@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'fs';
 import type { Transaction, Posting } from '$lib/types';
 
 interface ParsedTransaction extends Transaction {
-	metadata?: Record<string, string>;
+	metadata?: Record<string, any>;
 }
 
 function parseAmount(raw: string): { amount: number; commodity: string } {
@@ -31,7 +31,7 @@ export function parseLedger(filePath: string): ParsedTransaction[] {
 	const transactions: ParsedTransaction[] = [];
 
 	let currentTxn: Partial<ParsedTransaction> | null = null;
-	let currentMetadata: Record<string, string> = {};
+	let currentMetadata: Record<string, any> = {};
 	let id = 0;
 
 	for (const line of lines) {
@@ -50,7 +50,13 @@ export function parseLedger(filePath: string): ParsedTransaction[] {
 		if (line.startsWith('    ;') || line.startsWith('\t;')) {
 			const metaMatch = trimmed.trimStart().match(/^;\s*(\w+):\s*(.+)$/);
 			if (metaMatch) {
-				currentMetadata[metaMatch[1]] = metaMatch[2].trim();
+				const key = metaMatch[1];
+				const val = metaMatch[2].trim();
+				if (key === 'tags') {
+					currentMetadata[key] = val.split(/\s+/).filter(Boolean);
+				} else {
+					currentMetadata[key] = val;
+				}
 			}
 			continue;
 		}
@@ -111,6 +117,11 @@ export function formatTransaction(txn: Transaction): string {
 	const stateMarker = txn.state === 'cleared' ? ' * ' : txn.state === 'pending' ? ' ! ' : ' ';
 	const codeStr = txn.code ? `(${txn.code}) ` : '';
 	let result = `${txn.date.replace(/-/g, '/')}${stateMarker}${codeStr}${txn.payee}\n`;
+
+	// Tags as comment line
+	if (txn.metadata?.tags && Array.isArray(txn.metadata.tags) && txn.metadata.tags.length > 0) {
+		result += `    ; tags: ${txn.metadata.tags.join(' ')}\n`;
+	}
 
 	for (const posting of txn.postings) {
 		const amountStr = formatAmount(posting.amount, posting.commodity);
