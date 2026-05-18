@@ -7,24 +7,35 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 ## Features
 
 ### Import
-- Drag-and-drop CSV and PDF import
+- Drag-and-drop CSV import
 - Bank profile selector (HDFC Debit, ICICI Credit Card, SBI Account, Custom)
 - Dynamic column mapping — map any CSV columns to date/description/debit/credit/reference
-- Password-protected PDF support (Docling extracts tables, pypdf removes passwords)
 - Hash-based duplicate detection
 - Per-row error tracking (missing date, no amount, parse failures)
+- PDF import via Docling (table extraction from password-protected statements)
+- Legacy ledger import script (`scripts/import-ledger.ts`) for migrating from other tools
+
+### AI Categorization (Ollama)
+- Deterministic engine: `temperature: 0.0`, JSON schema guardrails, enum-locked categories
+- Batch classification — single API call for all unclassified transactions
+- Dynamic category enum from ledger accounts — model cannot hallucinate categories
+- Smart regex rule generation with Indian banking string awareness (UPI, IMPS, POS)
+- `keep_alive: 5m` for instant follow-up classifications
+- Confidence threshold (configurable, default 80%) — auto-categorize above, review below
+- AI feedback loop — corrections logged as few-shot examples (last 20 injected into prompts)
+- Auto-rule promotion — 3+ accepted AI suggestions for same payee auto-generates permanent regex rule
+- Accuracy dashboard — total/accepted/corrected/auto-promoted stats
 
 ### Categorization
 - Regex rule engine — pattern-to-account matching
 - Auto-rule generation on categorize
 - Rule tweaking — inline regex editing before saving
 - Bulk apply — categorize all transactions with the same payee in one click
-- AI auto-categorization via local Ollama (batch classification with confidence scores)
-- Smart rule generation — AI suggests broader regex patterns (e.g., "swiggy" matches "SWIGGY ORDER #1234" and "Swiggy Instamart")
 
 ### Review Inbox
 - Uncategorized transaction queue with pagination
 - AI suggestion badges with confidence colors (green >= 90%, yellow >= 70%)
+- AI-suggested regex pre-filled in rule prompt
 - Keyboard navigation (j/k or arrows, Tab to cycle categories, Enter to confirm)
 - Bulk apply with rule preview
 
@@ -34,12 +45,16 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 - Spending by category (doughnut chart)
 - Vendor deep dive (search + table)
 - Budget vs actuals with color-coded progress bars
+- Recurring transaction detection — auto-detected monthly/weekly vendors with avg spend
+- Spending anomaly alerts — 3x category spikes, large transactions, new vendors
 - Time range selector (3/6/12 months, all time)
 - 4 stat cards (net worth, income, expenses, needs review)
 
 ### Transactions
 - Full transaction list with search, filter, pagination
 - Filter by account, date range, state
+- Tag system — add `#tags` to transactions, stored in ledger metadata
+- Inline tag editing with `#tag` format
 - Manual entry form
 
 ### Rules
@@ -51,6 +66,7 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 - Category manager — add, rename, delete hierarchical categories
 - Monthly budget editor per expense category
 - AI/LLM settings — toggle, Ollama URL, model selector, confidence threshold, connection test
+- AI accuracy stats with progress bar
 - PDF password storage for encrypted statements
 
 ### Advanced
@@ -60,6 +76,11 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 - Automated backups before every write
 - Backup restore on write failure
 
+### UI
+- Dark mode — CSS variables with system preference detection, Wise green adapts to `#7bc043`
+- Mobile responsive — bottom sheet navigation, responsive grids, touch-friendly
+- Wise-inspired design system — lime green accent, pill buttons, 30px card radius
+
 ## Tech Stack
 
 | Layer | Technology |
@@ -68,7 +89,7 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 | Charts | Chart.js (area, bar, doughnut) |
 | Database | better-sqlite3 (in-memory, hydrated from ledger) |
 | CSV Parsing | PapaParse |
-| AI/LLM | Ollama (local REST API, structured JSON output) |
+| AI/LLM | Ollama (local REST API, structured JSON output, qwen2.5-coder) |
 | PDF Extraction | Docling + pypdf (Python subprocess) |
 | Source of Truth | Plain text `.ledger` files (Ledger CLI compatible) |
 | Language | TypeScript (frontend + backend), Python (PDF extraction) |
@@ -85,6 +106,7 @@ cashew/
 │   │   │   └── ui/              # Button, Card, Badge
 │   │   ├── server/
 │   │   │   ├── app-state.ts     # Singleton: db instance, rules cache
+│   │   │   ├── anomalies.ts     # Spending anomaly detection
 │   │   │   ├── backup.ts        # File backup before writes
 │   │   │   ├── budgets.ts       # Budget CRUD (data/budgets.json)
 │   │   │   ├── categories.ts    # Category CRUD (data/categories.json)
@@ -92,16 +114,17 @@ cashew/
 │   │   │   ├── duplicate.ts     # SHA-256 hash-based duplicate detection
 │   │   │   ├── import.ts        # CSV parsing with bank profiles
 │   │   │   ├── ledger.ts        # Parse/format/write .ledger files
-│   │   │   ├── ollama.ts        # Ollama client + settings manager
+│   │   │   ├── ollama.ts        # Ollama v2 client + settings + feedback
+│   │   │   ├── recurring.ts     # Recurring transaction detection
 │   │   │   └── rules.ts         # Regex rule engine
-│   │   ├── constants.ts         # Bank profiles, default accounts, paths
+│   │   ├── constants.ts         # Bank profiles, default accounts
 │   │   └── types.ts             # TypeScript interfaces
 │   └── routes/
 │       ├── +page.svelte         # Dashboard
-│       ├── +layout.svelte       # Nav layout
-│       ├── import/              # CSV/PDF import (3-step wizard)
+│       ├── +layout.svelte       # Nav layout + dark mode
+│       ├── import/              # CSV import (3-step wizard)
 │       │   └── pdf/             # PDF extraction endpoint
-│       ├── transactions/        # Transaction list
+│       ├── transactions/        # Transaction list + tags
 │       ├── review/              # Review inbox (categorize + AI suggestions)
 │       ├── rules/               # Rule manager
 │       ├── settings/            # Categories, budgets, AI config, PDF password
@@ -109,23 +132,29 @@ cashew/
 │       ├── manual/              # Manual transaction entry
 │       └── api/
 │           ├── accounts/        # GET accounts
+│           ├── anomalies/       # GET spending anomalies
 │           ├── categories/      # CRUD categories
 │           ├── budgets/         # CRUD budgets
 │           ├── dashboard/       # GET dashboard data
+│           ├── recurring/       # GET recurring transactions
 │           ├── settings/        # GET/PUT app settings
+│           ├── tags/            # GET/PUT tags
 │           └── ai/suggest/      # POST AI classification
 ├── scripts/
-│   └── pdf-extract.py          # Docling PDF table extraction
+│   ├── pdf-extract.py           # Docling PDF table extraction
+│   └── import-ledger.ts         # Legacy ledger migration tool
 ├── data/                        # Runtime data (gitignored)
 │   ├── journal.ledger           # Source of truth
 │   ├── rules.rules              # Regex rules
 │   ├── categories.json          # Category list
 │   ├── budgets.json             # Budget limits
 │   ├── settings.json            # AI config, PDF password
+│   ├── ai-corrections.json      # AI feedback loop data
 │   └── backups/                 # Auto-backups
 └── docs/
     ├── DESIGN.md                # Wise-inspired design system
-    ├── phase2-roadmap.md        # Feature roadmap
+    ├── phase2-roadmap.md        # Phase 2 (complete)
+    ├── phase3-roadmap.md        # Phase 3 features & build order
     └── pdf-process/             # Reference Docling implementation
 ```
 
@@ -135,6 +164,7 @@ cashew/
 
 - Node.js 18+
 - Python 3.10+ (for PDF import only)
+- [Ollama](https://ollama.com) (for AI categorization, optional)
 
 ### Install
 
@@ -142,21 +172,33 @@ cashew/
 npm install
 ```
 
+### AI Categorization (Optional)
+
+Install Ollama and pull the recommended model:
+
+```bash
+ollama pull qwen2.5-coder:7b-instruct-q8_0
+```
+
+Enable AI in Settings after starting the app. The model uses `temperature: 0.0` for deterministic classification and `keep_alive: 5m` for fast follow-up queries.
+
 ### PDF Import Dependencies (Optional)
 
 ```bash
 pip install pypdf docling pandas openpyxl
 ```
 
-### AI Categorization (Optional)
+### Legacy Ledger Import
 
-Install [Ollama](https://ollama.com) and pull a model:
+To migrate transactions from another tool's `.ledger` file:
 
 ```bash
-ollama pull llama3.2
-```
+# Preview what will import (no changes)
+npx tsx scripts/import-ledger.ts /path/to/old/journal.ledger --dry-run
 
-Enable AI in Settings after starting the app.
+# Import for real
+npx tsx scripts/import-ledger.ts /path/to/old/journal.ledger
+```
 
 ### Development
 
@@ -187,6 +229,7 @@ npm test
 2. **Categorize**: regex rules first → AI fallback (if enabled) → review queue for remainder
 3. **Store**: all writes go to `data/journal.ledger` (plain text) → SQLite rehydrated from file
 4. **Backup**: automatic backup to `data/backups/` before every write operation
+5. **Feedback**: user corrections logged → injected as few-shot examples → auto-promote to rules at 3 accepts
 
 ### Amount Format
 
@@ -198,13 +241,18 @@ Transactions stored in Ledger CLI compatible format:
 
 ```
 2026/04/01 * (NEFT123) SWIGGY ORDER #1234
+    ; tags: #dining #monthly
     Expenses:Food:Dining            INR 450.00
     Assets:Bank:SBI                 INR -450.00
 ```
 
+### AI Pipeline
+
+The Ollama client sends a strict system prompt that trains the model on Indian banking quirks (UPI references, IMPS, POS terminal IDs). Categories are dynamically extracted from the ledger as an enum — the model cannot hallucinate categories. JSON schema guardrails ensure the response always parses correctly. Corrections are stored in `data/ai-corrections.json` and injected into future prompts as few-shot examples.
+
 ## Design System
 
-Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius, near-black text (`#0e0f0c`) on white. See `docs/DESIGN.md` for full spec.
+Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius, near-black text (`#0e0f0c`) on white. Dark mode uses `#7bc043` accent on `#0e0f0c` background. See `docs/DESIGN.md` for full spec.
 
 ## License
 
