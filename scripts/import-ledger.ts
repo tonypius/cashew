@@ -459,6 +459,193 @@ if (newTxns.length === 0) {
 	process.exit(0);
 }
 
+// --- Step 4: Auto-categorize uncategorized transactions (rules + AI) ---
+// Collect known expense accounts from both existing and new transactions
+const allKnownAccounts = new Set<string>();
+for (const txn of [...existingTxns, ...newTxns]) {
+	for (const posting of txn.postings) {
+		if (posting.account.startsWith('Expenses:') && !posting.account.includes('Uncategorized')) {
+			allKnownAccounts.add(posting.account);
+		}
+	}
+}
+
+// Parse existing rules
+const rulesPath = join(CWD, 'data', 'rules.rules');
+const rules: { pattern: string; account: string }[] = [];
+if (existsSync(rulesPath)) {
+	for (const line of readFileSync(rulesPath, 'utf-8').split('\n')) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith(';')) continue;
+		const parts = trimmed.split(/\s{2,}/);
+		if (parts.length >= 2) {
+			rules.push({ pattern: parts[0].trim(), account: parts.slice(1).join('  ').trim() });
+		}
+	}
+}
+
+// Check if Ollama is available
+let ollamaAvailable = false;
+let ollamaUrl = 'http://localhost:11434';
+let ollamaModel = 'qwen2.5-coder:7b-instruct-q8_0';
+const settingsPath = join(CWD, 'data', 'settings.json');
+if (existsSync(settingsPath)) {
+	try {
+		const settings = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+		ollamaUrl = settings.ollamaUrl || ollamaUrl;
+		ollamaModel = settings.ollamaModel || ollamaModel;
+	} catch { /* use defaults */ }
+}
+try {
+	const res = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
+	ollamaAvailable = res.ok;
+} catch {
+	ollamaAvailable = false;
+}
+
+// Find uncategorized transactions and try to categorize
+const uncategorizedTxns = newTxns.filter((txn) =>
+	txn.postings.some((p) => p.account.includes('Uncategorized') || p.account.toLowerCase().includes('unknown'))
+);
+
+let rulesMatched = 0;
+let aiMatched = 0;
+const ruleCategorizations: string[] = [];
+const aiCategorizations: string[] = [];
+
+if (uncategorizedTxns.length > 0) {
+	console.log(`\n--- Auto-Categorization (${uncategorizedTxns.length} uncategorized transactions) ---`);
+
+	// Pass 1: Rule matching
+	for (const txn of uncategorizedTxns) {
+		const match = rules.find((rule) => {
+			try {
+				return new RegExp(rule.pattern, 'i').test(txn.payee);
+			} catch {
+				return false;
+			}
+		});
+		if (match) {
+			for (const posting of txn.postings) {
+				if (posting.account.includes('Uncategorized') || posting.account.toLowerCase().includes('unknown')) {
+					posting.account = match.account;
+				}
+			}
+			const tags = txn.metadata?.tags ? [...txn.metadata.tags] : [];
+			tags.push('#rule-matched');
+			txn.metadata = { tags: [...new Set(tags)] };
+			txn.state = 'uncleared';
+			rulesMatched++;
+			ruleCategorizations.push(`  ${txn.date}  ${txn.payee.padEnd(35)} → ${match.account}  [rule: ${match.pattern}]`);
+		}
+	}
+
+	// Pass 2: AI classification for remaining uncategorized
+	const stillUncategorized = uncategorizedTxns.filter((txn) =>
+		txn.postings.some((p) => p.account.includes('Uncategorized') || p.account.toLowerCase().includes('unknown'))
+	);
+
+	if (stillUncategorized.length > 0 && ollamaAvailable && allKnownAccounts.size > 0) {
+		const payees = [...new Set(stillUncategorized.map((t) => t.payee))];
+		const accounts = [...allKnownAccounts];
+
+	console.log(`  Trying AI classification for ${payees.length} uncategorized payees via ${ollamaModel}...`);
+
+		const systemPrompt = `You are a deterministic financial parsing engine. Classify Indian banking transaction strings into categories.
+RULES:
+1. Only output valid JSON. No explanations.
+2. Category must be from the Allowed Categories list. If unsure, use "Expenses:Uncategorized".
+3. regex_rule must isolate the core vendor name, ignore dynamic data.
+4. confidence_score: integer 0-100.
+
+ALLOWED CATEGORIES:
+${JSON.stringify(accounts)}`;
+
+		try {
+			const res = await fetch(`${ollamaUrl}/api/chat`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					model: ollamaModel,
+					messages: [
+						{ role: 'system', content: systemPrompt },
+						{ role: 'user', content: `Classify:\n${payees.map((p, i) => `${i + 1}. ${p}`).join('\n')}` }
+					],
+					stream: false,
+					format: {
+						type: 'object',
+						properties: {
+							results: {
+								type: 'array',
+								items: {
+									type: 'object',
+									properties: {
+										original_transaction: { type: 'string' },
+										suggested_category: { type: 'string', enum: [...accounts, 'Expenses:Uncategorized'] },
+										regex_rule: { type: 'string' },
+										confidence_score: { type: 'integer', minimum: 0, maximum: 100 }
+									},
+									required: ['original_transaction', 'suggested_category', 'regex_rule', 'confidence_score']
+								}
+							}
+						},
+						required: ['results']
+					},
+					options: { temperature: 0.0, num_ctx: 2048, keep_alive: '5m' }
+				}),
+				signal: AbortSignal.timeout(120000)
+			});
+
+			const data = await res.json();
+			const aiContent = data.message?.content;
+			console.log(`  AI raw response: ${aiContent ? aiContent.substring(0, 200) + '...' : 'empty'}`);
+			if (aiContent) {
+				const parsed = JSON.parse(aiContent);
+				const aiMap = new Map(
+					(parsed.results || [])
+						.filter((r: any) => r.suggested_category && r.suggested_category !== 'Expenses:Uncategorized')
+						.map((r: any) => [r.original_transaction, { account: r.suggested_category, confidence: (r.confidence_score || 0) / 100 }])
+				);
+
+				for (const txn of stillUncategorized) {
+					const aiMatch = aiMap.get(txn.payee);
+					if (aiMatch) {
+						for (const posting of txn.postings) {
+							if (posting.account.includes('Uncategorized') || posting.account.toLowerCase().includes('unknown')) {
+								posting.account = aiMatch.account;
+							}
+						}
+						const tags = txn.metadata?.tags ? [...txn.metadata.tags] : [];
+						tags.push('#ai-pending');
+						txn.metadata = { tags: [...new Set(tags)] };
+						txn.state = 'uncleared';
+						aiMatched++;
+						aiCategorizations.push(`  ${txn.date}  ${txn.payee.padEnd(35)} → ${aiMatch.account}  (${Math.round(aiMatch.confidence * 100)}%)  #ai-pending`);
+					}
+				}
+			}
+		} catch (e: any) {
+			console.log(`  AI classification failed: ${e.message}`);
+		}
+	} else if (stillUncategorized.length > 0 && !ollamaAvailable) {
+		console.log(`  Ollama not available — skipping AI classification for ${stillUncategorized.length} transactions`);
+	} else if (stillUncategorized.length > 0 && allKnownAccounts.size === 0) {
+		console.log(`  No expense accounts found — import some categorized transactions first so AI has categories to suggest.`);
+	}
+
+	if (ruleCategorizations.length > 0) {
+		console.log(`\n  Rule matches (${rulesMatched}):`);
+		for (const line of ruleCategorizations) console.log(line);
+	}
+	if (aiCategorizations.length > 0) {
+		console.log(`\n  AI suggestions (${aiMatched}) — marked #ai-pending for your review:`);
+		for (const line of aiCategorizations) console.log(line);
+	}
+	if (rulesMatched === 0 && aiMatched === 0) {
+		console.log(`  No rules or AI matches found. All ${uncategorizedTxns.length} transactions left uncategorized.`);
+	}
+}
+
 // --- Preview ---
 console.log('--- Preview (first 10) ---');
 for (const txn of newTxns.slice(0, 10)) {
