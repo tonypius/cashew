@@ -1,23 +1,27 @@
 /**
- * Legacy Ledger Import Script
+ * Legacy Ledger Import Script v2
  *
  * One-time migration tool to import transactions from an existing .ledger file
  * into Cashew's journal.
  *
  * Usage:
- *   npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run]
+ *   npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya]
  *
  * Features:
- *   - Parses standard ledger-cli format (same parser as Cashew)
+ *   - Parses standard ledger-cli format
  *   - Duplicate detection: skips transactions with same date + amount + payee
+ *   - Name extraction: --names Tony,Priya strips name segments from account paths
+ *     and converts them to tags (e.g., Income:Tony:Salary → Income:Salary + #tony)
+ *   - Refund auto-detection: matches reversals to original transactions by payee+amount
+ *   - Reimbursement detection: tags business reimbursements for manual categorization
  *   - Backup of current journal before merge
  *   - Dry-run mode to preview without writing
  */
 
-import { readFileSync, writeFileSync, existsSync, copyFileSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync, appendFileSync } from 'fs';
 import { join } from 'path';
+import { createHash } from 'crypto';
 
-// Inline the ledger parser to avoid import issues outside SvelteKit
 interface ParsedTransaction {
 	id: number;
 	date: string;
@@ -25,7 +29,10 @@ interface ParsedTransaction {
 	state: 'cleared' | 'pending' | 'uncleared';
 	code?: string;
 	postings: { account: string; amount: number; commodity: string }[];
+	metadata?: { tags: string[] };
 }
+
+// --- Ledger Parser ---
 
 function parseAmount(raw: string): { amount: number; commodity: string } {
 	const cleaned = raw.replace(/,/g, '').trim();
@@ -47,6 +54,7 @@ function parseLedger(filePath: string): ParsedTransaction[] {
 	const transactions: ParsedTransaction[] = [];
 
 	let currentTxn: Partial<ParsedTransaction> | null = null;
+	let currentTags: string[] = [];
 	let id = 0;
 
 	for (const line of lines) {
@@ -56,7 +64,11 @@ function parseLedger(filePath: string): ParsedTransaction[] {
 			continue;
 		}
 
-		if (line.startsWith('    ;') || line.startsWith('\t;')) {
+		if ((line.startsWith('    ;') || line.startsWith('\t;')) && currentTxn) {
+			const tagMatch = trimmed.trimStart().match(/^;\s*tags:\s*(.+)$/i);
+			if (tagMatch) {
+				currentTags = tagMatch[1].trim().split(/\s+/).filter(Boolean);
+			}
 			continue;
 		}
 
@@ -71,7 +83,8 @@ function parseLedger(filePath: string): ParsedTransaction[] {
 					payee: currentTxn.payee!,
 					state: currentTxn.state || 'uncleared',
 					code: currentTxn.code,
-					postings: currentTxn.postings
+					postings: currentTxn.postings,
+					metadata: currentTags.length > 0 ? { tags: currentTags } : undefined
 				});
 			}
 			const state = headerMatch[2] === '*' ? 'cleared' as const : headerMatch[2] === '!' ? 'pending' as const : 'uncleared' as const;
@@ -82,6 +95,7 @@ function parseLedger(filePath: string): ParsedTransaction[] {
 				payee: headerMatch[4].trim(),
 				postings: []
 			};
+			currentTags = [];
 			continue;
 		}
 
@@ -102,12 +116,15 @@ function parseLedger(filePath: string): ParsedTransaction[] {
 			payee: currentTxn.payee!,
 			state: currentTxn.state || 'uncleared',
 			code: currentTxn.code,
-			postings: currentTxn.postings
+			postings: currentTxn.postings,
+			metadata: currentTags.length > 0 ? { tags: currentTags } : undefined
 		});
 	}
 
 	return transactions;
 }
+
+// --- Formatting ---
 
 function formatAmount(amount: number, commodity: string): string {
 	const abs = Math.abs(amount) / 100;
@@ -120,6 +137,10 @@ function formatTransaction(txn: ParsedTransaction): string {
 	const codeStr = txn.code ? `(${txn.code}) ` : '';
 	let result = `${txn.date.replace(/-/g, '/')}${stateMarker}${codeStr}${txn.payee}\n`;
 
+	if (txn.metadata?.tags && txn.metadata.tags.length > 0) {
+		result += `    ; tags: ${txn.metadata.tags.join(' ')}\n`;
+	}
+
 	for (const posting of txn.postings) {
 		const amountStr = formatAmount(posting.amount, posting.commodity);
 		result += `    ${posting.account.padEnd(30)}${amountStr}\n`;
@@ -128,18 +149,160 @@ function formatTransaction(txn: ParsedTransaction): string {
 	return result;
 }
 
+// --- Account Normalization ---
+
+function normalizeAccount(account: string, names: string[]): { account: string; tags: string[] } {
+	const segments = account.split(':');
+	const tags: string[] = [];
+	const normalized: string[] = [];
+
+	for (const segment of segments) {
+		const isName = names.some((n) => segment.toLowerCase() === n.toLowerCase());
+		if (isName) {
+			tags.push(`#${segment.toLowerCase()}`);
+		} else {
+			normalized.push(segment);
+		}
+	}
+
+	return {
+		account: normalized.length > 0 ? normalized.join(':') : account,
+		tags
+	};
+}
+
+// --- Refund / Reimbursement Detection ---
+
+interface RefundMatch {
+	refundTxn: ParsedTransaction;
+	originalTxn: ParsedTransaction | null;
+	originalAccount: string;
+}
+
+function extractVendorName(payee: string): string {
+	let cleaned = payee
+		.replace(/[#\d]{4,}/g, '')
+		.replace(/\b(UPI|IMPS|NEFT|POS|ACH|CR|DR|REF)\b/gi, '')
+		.replace(/\b(refund|reversal|reversed|cancelled|cancellation|returned|order|purchase|payment|delivery)\b/gi, '')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.toLowerCase();
+	const words = cleaned.split(' ').filter(Boolean);
+	return words.length > 0 ? words[0] : cleaned;
+}
+
+function isRefundAccount(account: string): boolean {
+	const lower = account.toLowerCase();
+	return lower.includes('reversal') || lower.includes('txreversal');
+}
+
+function isReimbursementAccount(account: string): boolean {
+	const lower = account.toLowerCase();
+	return lower.includes('reimbursement') || lower.includes('business reimb');
+}
+
+function isRefundPayee(payee: string): boolean {
+	return /\b(refund|reversal|reversed|cancelled|cancellation|returned)\b/i.test(payee);
+}
+
+function isReimbursementPayee(payee: string): boolean {
+	return /\b(reimbursement|reimb)\b/i.test(payee);
+}
+
+function detectRefunds(txns: ParsedTransaction[]): {
+	refundMatches: RefundMatch[];
+	reimbursements: ParsedTransaction[];
+} {
+	const refundMatches: RefundMatch[] = [];
+	const reimbursements: ParsedTransaction[] = [];
+
+	for (const txn of txns) {
+		const hasReimbAccount = txn.postings.some((p) => isReimbursementAccount(p.account));
+		const hasReimbPayee = isReimbursementPayee(txn.payee);
+
+		if (hasReimbAccount || hasReimbPayee) {
+			reimbursements.push(txn);
+			continue;
+		}
+
+		const hasRefundAccount = txn.postings.some((p) => isRefundAccount(p.account));
+		const hasRefundPayee = isRefundPayee(txn.payee);
+
+		if (!hasRefundAccount && !hasRefundPayee) continue;
+
+		// Try to match to an original transaction
+		const refundVendor = extractVendorName(txn.payee);
+		const refundAmounts = txn.postings
+			.filter((p) => p.amount !== 0)
+			.map((p) => Math.abs(p.amount));
+
+		let bestMatch: ParsedTransaction | null = null;
+		let bestAccount = 'Expenses:Uncategorized';
+		let bestScore = 0;
+
+		for (const candidate of txns) {
+			if (candidate.id === txn.id) continue;
+			if (candidate.date > txn.date) continue;
+
+			const daysDiff = (new Date(txn.date).getTime() - new Date(candidate.date).getTime()) / (1000 * 60 * 60 * 24);
+			if (daysDiff > 90) continue;
+
+			const candVendor = extractVendorName(candidate.payee);
+			if (!refundVendor || !candVendor) continue;
+
+			const vendorMatch = refundVendor.includes(candVendor) || candVendor.includes(refundVendor);
+			if (!vendorMatch) continue;
+
+			for (const refundAmt of refundAmounts) {
+				for (const candPosting of candidate.postings) {
+					if (candPosting.amount <= 0) continue;
+					if (!candPosting.account.startsWith('Expenses:')) continue;
+
+					const ratio = refundAmt / candPosting.amount;
+					if (ratio >= 0.95 && ratio <= 1.05) {
+						const score = vendorMatch ? 2 : 1;
+						if (score > bestScore) {
+							bestScore = score;
+							bestMatch = candidate;
+							bestAccount = candPosting.account;
+						}
+					}
+				}
+			}
+		}
+
+		refundMatches.push({
+			refundTxn: txn,
+			originalTxn: bestMatch,
+			originalAccount: bestAccount
+		});
+	}
+
+	return { refundMatches, reimbursements };
+}
+
+// --- Dedup ---
+
 function computeHash(date: string, amount: number, payee: string, account: string): string {
-	const crypto = require('crypto');
-	return crypto.createHash('sha256').update(`${date}:${amount}:${payee}:${account}`).digest('hex').slice(0, 16);
+	return createHash('sha256').update(`${date}:${amount}:${payee.toLowerCase().trim()}:${account}`).digest('hex').slice(0, 16);
 }
 
 // --- Main ---
+
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
+const namesFlag = args.find((a) => a.startsWith('--names'));
+let names: string[] = [];
+if (namesFlag) {
+	const val = namesFlag.includes('=') ? namesFlag.split('=')[1] : args[args.indexOf(namesFlag) + 1];
+	if (val && !val.startsWith('--')) {
+		names = val.split(',').map((n) => n.trim()).filter(Boolean);
+	}
+}
 const sourcePath = args.find((a) => !a.startsWith('--'));
 
 if (!sourcePath) {
-	console.error('Usage: npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run]');
+	console.error('Usage: npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya]');
 	process.exit(1);
 }
 
@@ -152,10 +315,11 @@ const CWD = process.cwd();
 const journalPath = join(CWD, 'data', 'journal.ledger');
 const backupDir = join(CWD, 'data', 'backups');
 
-console.log(`\n=== Cashew Ledger Import ===`);
+console.log(`\n=== Cashew Ledger Import v2 ===`);
 console.log(`Source: ${sourcePath}`);
 console.log(`Target: ${journalPath}`);
-console.log(`Mode:   ${dryRun ? 'DRY RUN (no changes)' : 'LIVE'}\n`);
+console.log(`Mode:   ${dryRun ? 'DRY RUN (no changes)' : 'LIVE'}`);
+console.log(`Names:  ${names.length > 0 ? names.join(', ') : '(none)'}\n`);
 
 // Parse source file
 const sourceTxns = parseLedger(sourcePath);
@@ -170,7 +334,92 @@ if (sourceTxns.length === 0) {
 const existingTxns = parseLedger(journalPath);
 console.log(`Existing transactions: ${existingTxns.length}`);
 
-// Build hash set of existing transactions for dedup
+// --- Step 1: Refund detection (before normalization, sees original account names) ---
+const { refundMatches, reimbursements } = detectRefunds(sourceTxns);
+
+for (const match of refundMatches) {
+	const tags = match.refundTxn.metadata?.tags ? [...match.refundTxn.metadata.tags] : [];
+	tags.push('#refund');
+	match.refundTxn.metadata = { tags: [...new Set(tags)] };
+
+	const amount = match.refundTxn.postings.find((p) => p.amount !== 0);
+	if (amount) {
+		const bankAcct = match.refundTxn.postings.find((p) =>
+			p.account.startsWith('Assets:') || p.account.startsWith('Liabilities:')
+		);
+		match.refundTxn.postings = [
+			{ account: match.originalAccount, amount: -Math.abs(amount.amount), commodity: amount.commodity },
+			{ account: bankAcct?.account || 'Assets:Bank:Unknown', amount: Math.abs(amount.amount), commodity: amount.commodity }
+		];
+	}
+}
+
+for (const reimb of reimbursements) {
+	const tags = reimb.metadata?.tags ? [...reimb.metadata.tags] : [];
+	tags.push('#reimbursement');
+	reimb.metadata = { tags: [...new Set(tags)] };
+
+	const amount = reimb.postings.find((p) => p.amount !== 0);
+	if (amount) {
+		const bankAcct = reimb.postings.find((p) =>
+			p.account.startsWith('Assets:') || p.account.startsWith('Liabilities:')
+		);
+		reimb.postings = [
+			{ account: 'Expenses:Uncategorized', amount: -Math.abs(amount.amount), commodity: amount.commodity },
+			{ account: bankAcct?.account || 'Assets:Bank:Unknown', amount: Math.abs(amount.amount), commodity: amount.commodity }
+		];
+	}
+}
+
+if (refundMatches.length > 0) {
+	console.log(`\n--- Refund Detections (${refundMatches.length}) ---`);
+	for (const match of refundMatches) {
+		if (match.originalTxn) {
+			console.log(`  ${match.refundTxn.date}  ${match.refundTxn.payee.padEnd(35)} → matches ${match.originalTxn.payee} on ${match.originalTxn.date}  (${match.originalAccount})  #refund`);
+		} else {
+			console.log(`  ${match.refundTxn.date}  ${match.refundTxn.payee.padEnd(35)} → no matching original  (Expenses:Uncategorized)  #refund`);
+		}
+	}
+}
+
+if (reimbursements.length > 0) {
+	console.log(`\n--- Reimbursements (${reimbursements.length}) — manual categorization needed ---`);
+	for (const reimb of reimbursements) {
+		console.log(`  ${reimb.date}  ${reimb.payee.padEnd(35)} → Expenses:Uncategorized  #reimbursement`);
+	}
+}
+
+// --- Step 2: Account normalization (after refund detection) ---
+const normalizationLog = new Map<string, { from: string; to: string; tags: string[] }>();
+
+for (const txn of sourceTxns) {
+	const txnTags: string[] = txn.metadata?.tags ? [...txn.metadata.tags] : [];
+
+	for (const posting of txn.postings) {
+		if (names.length === 0) continue;
+		if (posting.account.startsWith('Assets:') || posting.account.startsWith('Liabilities:')) continue;
+
+		const { account: normalized, tags } = normalizeAccount(posting.account, names);
+		if (normalized !== posting.account) {
+			normalizationLog.set(posting.account, { from: posting.account, to: normalized, tags });
+			posting.account = normalized;
+			txnTags.push(...tags);
+		}
+	}
+
+	if (txnTags.length > 0) {
+		txn.metadata = { tags: [...new Set(txnTags)] };
+	}
+}
+
+if (normalizationLog.size > 0) {
+	console.log(`\n--- Account Normalizations (${normalizationLog.size} unique) ---`);
+	for (const [, info] of normalizationLog) {
+		console.log(`  ${info.from.padEnd(40)} → ${info.to.padEnd(30)} (${info.tags.join(' ')})`);
+	}
+}
+
+// --- Step 3: Dedup ---
 const existingHashes = new Set<string>();
 for (const txn of existingTxns) {
 	for (const posting of txn.postings) {
@@ -181,7 +430,6 @@ for (const txn of existingTxns) {
 	}
 }
 
-// Filter out duplicates
 const newTxns: ParsedTransaction[] = [];
 let duplicates = 0;
 
@@ -203,7 +451,7 @@ for (const txn of sourceTxns) {
 	}
 }
 
-console.log(`Duplicates skipped: ${duplicates}`);
+console.log(`\nDuplicates skipped: ${duplicates}`);
 console.log(`New transactions to import: ${newTxns.length}\n`);
 
 if (newTxns.length === 0) {
@@ -211,25 +459,26 @@ if (newTxns.length === 0) {
 	process.exit(0);
 }
 
-// Show preview
+// --- Preview ---
 console.log('--- Preview (first 10) ---');
 for (const txn of newTxns.slice(0, 10)) {
 	const amount = txn.postings.find((p) => p.amount > 0);
-	console.log(`  ${txn.date}  ${txn.payee.padEnd(35)} ${amount ? formatAmount(amount.amount, amount.commodity) : '???'}`);
+	const tags = txn.metadata?.tags?.length ? ` [${txn.metadata.tags.join(' ')}]` : '';
+	console.log(`  ${txn.date}  ${txn.payee.padEnd(35)} ${amount ? formatAmount(amount.amount, amount.commodity) : '???'}${tags}`);
 }
 if (newTxns.length > 10) {
 	console.log(`  ... and ${newTxns.length - 10} more`);
 }
 console.log('');
 
-// Collect unique accounts from new transactions
+// Collect unique accounts
 const newAccounts = new Set<string>();
 for (const txn of newTxns) {
 	for (const posting of txn.postings) {
 		newAccounts.add(posting.account);
 	}
 }
-console.log(`New accounts referenced: ${newAccounts.size}`);
+console.log(`Accounts referenced: ${newAccounts.size}`);
 for (const acct of [...newAccounts].sort()) {
 	console.log(`  - ${acct}`);
 }
@@ -240,25 +489,24 @@ if (dryRun) {
 	process.exit(0);
 }
 
-// Live mode: backup and write
+// --- Live: backup and write ---
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const backupPath = join(backupDir, `journal_pre-import_${timestamp}.ledger`);
 
 if (existsSync(journalPath)) {
 	if (!existsSync(backupDir)) {
-		const { mkdirSync } = require('fs');
 		mkdirSync(backupDir, { recursive: true });
 	}
 	copyFileSync(journalPath, backupPath);
 	console.log(`Backup created: ${backupPath}`);
 }
 
-// Append new transactions
 const newContent = '\n' + newTxns.map(formatTransaction).join('\n');
-const { appendFileSync } = require('fs');
 appendFileSync(journalPath, newContent);
 
 console.log(`\n=== IMPORT COMPLETE ===`);
-console.log(`Imported: ${newTxns.length} transactions`);
-console.log(`Skipped:  ${duplicates} duplicates`);
+console.log(`Imported:        ${newTxns.length} transactions`);
+console.log(`Skipped:         ${duplicates} duplicates`);
+console.log(`Refunds tagged:  ${refundMatches.length}`);
+console.log(`Reimbursements:  ${reimbursements.length} (need manual categorization)`);
 console.log(`\nRestart the dev server to pick up changes.`);
