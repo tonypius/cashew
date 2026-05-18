@@ -106,6 +106,9 @@ export const POST: RequestHandler = async ({ request }) => {
 			appendRule('data/rules.rules', rule);
 		}
 
+		// Log AI correction if applicable
+		logCorrection(body.payee, body.account, body.aiSuggestion);
+
 		// Process each transaction
 		for (const row of matchingRows) {
 			const postings = db.prepare(
@@ -171,6 +174,12 @@ export const POST: RequestHandler = async ({ request }) => {
 		code: txnRow.code,
 		postings: newPostings
 	};
+
+
+		// Log AI correction if applicable
+		if (txnRow.payee) {
+			logCorrection(txnRow.payee, account, body.aiSuggestion);
+		}
 
 	let ruleGenerated = false;
 	if (shouldGenerate && txnRow.payee) {

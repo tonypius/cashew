@@ -211,6 +211,7 @@ export async function classifyTransactions(
 					{ role: 'system', content: systemContent },
 					{ role: 'user', content: userContent }
 				],
+				stream: false,
 				format: buildSchema(allowedCategories),
 				options: {
 					temperature: 0.0,
@@ -218,7 +219,7 @@ export async function classifyTransactions(
 					keep_alive: '5m'
 				}
 			}),
-			signal: AbortSignal.timeout(30000)
+			signal: AbortSignal.timeout(120000)
 		});
 
 		if (!res.ok) {

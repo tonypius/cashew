@@ -30,7 +30,7 @@
 	// AI/LLM settings state
 	let aiEnabled = $state(false);
 	let ollamaUrl = $state('http://localhost:11434');
-	let ollamaModel = \$state('qwen2.5-coder:7b-instruct-q8_0');
+	let ollamaModel = $state('qwen2.5-coder:7b-instruct-q8_0');
 	let confidenceThreshold = $state(0.8);
 	let connected = $state(false);
 	let models = $state<string[]>([]);
