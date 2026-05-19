@@ -122,6 +122,7 @@ Flag unusual spending patterns using simple statistical rules (no ML needed):
 
 | Feature | Reason |
 |---------|--------|
+| Refund matching from Settings | Run across full transaction history to match #refund tagged transactions that didn't find a match during file import |
 | PDF import (Docling) | Needs Python deps installed, tested |
 | Monthly/yearly digest | Needs PDF/image export, complex rendering |
 | Enhanced export (CSV/PDF) | Needs export library integration |
