@@ -122,7 +122,9 @@ Flag unusual spending patterns using simple statistical rules (no ML needed):
 
 | Feature | Reason |
 |---------|--------|
+| AI re-classification from UI | Import-time AI classification fails often due to missing context. Need a Settings or Review page action to re-run AI classification across all uncategorized transactions with the full ledger context available |
 | Refund matching from Settings | Run across full transaction history to match #refund tagged transactions that didn't find a match during file import |
+| Reimbursement linking | Manual workflow to link multiple expense transactions to one #reimbursement transaction so they cancel out in dashboard charts. Later: AI-assisted matching and suggestions |
 | PDF import (Docling) | Needs Python deps installed, tested |
 | Monthly/yearly digest | Needs PDF/image export, complex rendering |
 | Enhanced export (CSV/PDF) | Needs export library integration |
