@@ -193,12 +193,45 @@ pip install pypdf docling pandas openpyxl
 To migrate transactions from another tool's `.ledger` file:
 
 ```bash
-# Preview what will import (no changes)
-npx tsx scripts/import-ledger.ts /path/to/old/journal.ledger --dry-run
-
-# Import for real
-npx tsx scripts/import-ledger.ts /path/to/old/journal.ledger
+# Basic import — preview first, then commit
+npx tsx scripts/import-ledger.ts /path/to/old.ledger --dry-run
+npx tsx scripts/import-ledger.ts /path/to/old.ledger
 ```
+
+#### Name Extraction (`--names`)
+
+If your old ledger embeds person names in account paths (e.g., `Income:Tony:Salary`, `Expenses:Priya:Shopping`), the script extracts them as tags:
+
+```bash
+npx tsx scripts/import-ledger.ts /path/to/old.ledger --names Tony,Priya --dry-run
+```
+
+This converts:
+- `Income:Tony:Salary` → account `Income:Salary` + tag `#tony`
+- `Expenses:Priya:Food:Groceries` → account `Expenses:Food:Groceries` + tag `#priya`
+
+Names are matched case-insensitively at any position in the account path. Bank accounts (`Assets:*`, `Liabilities:*`) are not normalized.
+
+#### Refund Detection
+
+The script auto-detects refund and reversal transactions by:
+1. Matching accounts containing "Reversal" or "TxsReversal"
+2. Matching payee names containing "refund", "reversed", "cancelled"
+3. Pairing them with original transactions by vendor name + matching amount (within 5%) + within 90 days
+
+Matched refunds become negative expenses in the original category tagged `#refund`. Unmatched refunds go to `Expenses:Uncategorized` tagged `#refund`.
+
+#### Reimbursement Tagging
+
+Business reimbursements (lump sums covering multiple transactions) are detected from accounts containing "Reimbursement". These are imported to `Expenses:Uncategorized` tagged `#reimbursement` for manual categorization in the review inbox.
+
+#### Auto-Categorization
+
+Uncategorized transactions are auto-categorized in two passes:
+1. **Rules first** — matched against existing rules in `data/rules.rules`, tagged `#rule-matched`
+2. **AI fallback** — if Ollama is running, remaining uncategorized payees are classified using the deterministic engine, tagged `#ai-pending`
+
+All auto-categorized transactions are left in `uncleared` state so they appear in the review inbox for human validation.
 
 ### Development
 
