@@ -11,6 +11,8 @@
 	import InflationTracker from '$lib/components/charts/InflationTracker.svelte';
 	import TreemapChart from '$lib/components/charts/TreemapChart.svelte';
 	import StackedBarChart from '$lib/components/charts/StackedBarChart.svelte';
+	import BudgetVelocity from '$lib/components/ui/BudgetVelocity.svelte';
+	import NetWorthForecast from '$lib/components/charts/NetWorthForecast.svelte';
 
 	const tabs = [
 		{ id: 'overview', label: 'Overview' },
@@ -306,6 +308,26 @@
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
 		</Card>
+	{:else if activeTab === 'projections'}
+		{#if loading || !data}
+			<p style="color: var(--color-text-muted);">Loading...</p>
+		{:else}
+			<Card title="Month-End Projection">
+				<p class="text-xs mb-3" style="color: var(--color-text-muted);">Based on current spending pace</p>
+				{#if data?.budgetVelocity?.length > 0}
+					<BudgetVelocity data={data.budgetVelocity} totalBudget={data.budgetVelocity.reduce((s: number, d: any) => s + d.budget, 0)} />
+				{:else}
+					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+				{/if}
+			</Card>
+			<Card title="Net Worth Forecast (6 months)">
+				{#if data?.netWorthForecast?.actual?.length > 0}
+					<NetWorthForecast actual={data.netWorthForecast.actual} forecast={data.netWorthForecast.forecast} />
+				{:else}
+					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+				{/if}
+			</Card>
+		{/if}
 	{:else}
 		<div class="text-center py-12">
 			<p class="text-lg font-semibold" style="color: var(--color-text-secondary);">{tabs.find(t => t.id === activeTab)?.label || activeTab}</p>
