@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Card from '$lib/components/ui/Card.svelte';
+	import BillsStrip from '$lib/components/ui/BillsStrip.svelte';
 	import TimeRangeSelect from '$lib/components/ui/TimeRangeSelect.svelte';
 	import AreaChart from '$lib/components/charts/AreaChart.svelte';
 	import GaugeChart from '$lib/components/charts/GaugeChart.svelte';
@@ -25,6 +26,7 @@
 	let activeTab = $state<TabId>('overview');
 	let range = $state('1Y');
 	let data = $state<any>(null);
+	let recurringList = $state<any[]>([]);
 	let loading = $state(true);
 
 	function formatINR(paisa: number): string {
@@ -48,6 +50,14 @@
 			data = await res.json();
 		} catch {
 			data = null;
+		}
+		if (activeTab === 'recurring') {
+			try {
+				const recurRes = await fetch('/api/recurring');
+				recurringList = await recurRes.json();
+			} catch {
+				recurringList = [];
+			}
 		}
 		loading = false;
 	}
@@ -121,7 +131,81 @@
 		{/each}
 	</nav>
 
-	{#if loading || !data}
+	{#if activeTab === 'recurring' && loading}
+		<p style="color: var(--color-text-muted);">Loading...</p>
+	{:else if activeTab === 'recurring'}
+		{@const fixed = recurringList.filter((r: any) => r.cadence === 'monthly')}
+		{@const fixedTotal = fixed.reduce((s: number, r: any) => s + r.avgAmount, 0)}
+		{@const totalIncome = data?.stats?.avgIncome || 1}
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+			<Card title="Fixed Commitments">
+				<p class="text-2xl font-bold" style="color: var(--color-danger);">₹{(fixedTotal / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+				<p class="text-xs mb-3" style="color: var(--color-text-muted);">{Math.round(fixedTotal / totalIncome * 100)}% of income</p>
+				<div class="space-y-2">
+					{#each fixed.slice(0, 6) as item}
+						<div class="flex justify-between text-sm py-1" style="border-bottom: 1px solid var(--color-border);">
+							<span>{item.examplePayee}</span>
+							<span>₹{(item.avgAmount / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+						</div>
+					{/each}
+				</div>
+			</Card>
+			<Card title="Variable Spending">
+				<p class="text-sm mb-2" style="color: var(--color-text-muted);">Average non-recurring expenses</p>
+				{#if data?.treemap?.length > 0}
+					{@const variableTotal = data.treemap.reduce((s: number, c: any) => s + c.amount, 0) - fixedTotal}
+					<p class="text-2xl font-bold" style="color: var(--color-warning);">₹{(Math.max(0, variableTotal) / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+					<p class="text-xs mb-3" style="color: var(--color-text-muted);">{Math.round(Math.max(0, variableTotal) / totalIncome * 100)}% of income</p>
+					<div class="space-y-2">
+						{#each data.treemap.slice(0, 4) as cat}
+							<div class="flex justify-between text-sm py-1" style="border-bottom: 1px solid var(--color-border);">
+								<span>{cat.category}</span>
+								<span>₹{(cat.amount / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<p class="text-center py-4" style="color: var(--color-text-muted);">No variable data available</p>
+				{/if}
+			</Card>
+		</div>
+		<Card title="Upcoming Bills">
+			<BillsStrip bills={fixed.slice(0, 8).map((r: any) => ({
+				payee: r.examplePayee,
+				amount: r.avgAmount,
+				nextDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+				cadence: r.cadence
+			}))} />
+		</Card>
+		<Card title="All Recurring">
+			{#if recurringList.length > 0}
+				<div class="overflow-x-auto">
+					<table class="w-full text-sm">
+						<thead>
+							<tr class="border-b text-left" style="color: var(--color-text-muted);">
+								<th class="pb-2">Merchant</th>
+								<th class="pb-2">Cadence</th>
+								<th class="pb-2 text-right">Avg Amount</th>
+								<th class="pb-2 text-right">Occurrences</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each recurringList as item}
+								<tr style="border-bottom: 1px solid var(--color-border);">
+									<td class="py-2 font-medium">{item.examplePayee}</td>
+									<td class="py-2 capitalize">{item.cadence}</td>
+									<td class="py-2 text-right">₹{(item.avgAmount / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</td>
+									<td class="py-2 text-right" style="color: var(--color-text-muted);">{item.occurrences}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{:else}
+				<p class="text-center py-4" style="color: var(--color-text-muted);">No recurring transactions detected</p>
+			{/if}
+		</Card>
+	{:else if loading || !data}
 		<p style="color: var(--color-text-muted);">Loading...</p>
 	{:else if activeTab === 'overview'}
 		<Card title="Net Worth Timeline">
