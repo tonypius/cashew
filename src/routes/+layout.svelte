@@ -6,6 +6,7 @@
 
 	const navItems = [
 		{ href: '/', label: 'Dashboard' },
+		{ href: '/analytics', label: 'Analytics' },
 		{ href: '/import', label: 'Import' },
 		{ href: '/transactions', label: 'Transactions' },
 		{ href: '/review', label: 'Review' },
@@ -77,6 +78,7 @@
 	>
 		{#each [
 			{ href: '/', label: 'Home', icon: '▣' },
+				{ href: '/analytics', label: 'Analytics', icon: '◈' },
 			{ href: '/import', label: 'Import', icon: '↑' },
 			{ href: '/transactions', label: 'Txns', icon: '▤' },
 			{ href: '/review', label: 'Review', icon: '◎' },
