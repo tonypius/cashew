@@ -2,7 +2,7 @@
 
 Local-first personal finance manager for Indian banking. Plain text accounting with a modern web UI.
 
-Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Chart.js, Ollama, and Docling.
+Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Chart.js + ECharts, Ollama, and Docling.
 
 ## Features
 
@@ -40,15 +40,28 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 - Bulk apply with rule preview
 
 ### Dashboard
+- 4 KPI cards with sparkline trends (net worth, savings rate, monthly burn, recurring due)
+- Budget pacing with month-progress indicators and over-pace warnings
 - Net worth timeline (area chart)
 - Monthly cash flow (bar chart)
 - Spending by category (doughnut chart)
 - Vendor deep dive (search + table)
-- Budget vs actuals with color-coded progress bars
-- Recurring transaction detection — auto-detected monthly/weekly vendors with avg spend
-- Spending anomaly alerts — 3x category spikes, large transactions, new vendors
-- Time range selector (3/6/12 months, all time)
-- 4 stat cards (net worth, income, expenses, needs review)
+- Anomaly alert bar — spending spikes, large transactions, new vendors
+
+### Analytics Lab
+6-tab deep-dive analytics page with time range selector (3M/6M/1Y/3Y/5Y/FY/All):
+
+**Overview** — Net worth timeline, savings rate gauge, financial health score (A-D), quick stats (avg income, avg spend, emergency fund months, total transactions)
+
+**Cash Flow** — Sankey diagram (income sources → expense categories → savings), monthly waterfall chart showing step-by-step income depletion
+
+**Trends** — Year-over-year seasonality overlay (spot Diwali/tax spikes), category inflation tracker with 6-month moving average, GitHub-style spending density heatmap (daily)
+
+**Categories** — Spending treemap (proportional rectangles), stacked bar chart (category composition over time)
+
+**Recurring** — Fixed vs variable spending split, upcoming bills calendar strip, full recurring transaction table with cadence detection
+
+**Projections** — Budget velocity (at-this-rate month-end projection), net worth 6-month forecast with confidence band
 
 ### Transactions
 - Full transaction list with search, filter, pagination
@@ -86,7 +99,7 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 | Layer | Technology |
 |-------|-----------|
 | Frontend | SvelteKit 2, Svelte 5 (runes), TailwindCSS v4 |
-| Charts | Chart.js (area, bar, doughnut) |
+| Charts | Chart.js 4 + plugins (area, bar, doughnut, sankey, treemap), ECharts 6 (gauge, calendar heatmap) |
 | Database | better-sqlite3 (in-memory, hydrated from ledger) |
 | CSV Parsing | PapaParse |
 | AI/LLM | Ollama (local REST API, structured JSON output, qwen2.5-coder) |
@@ -102,9 +115,15 @@ cashew/
 │   ├── lib/
 │   │   ├── components/
 │   │   │   ├── charts/          # AreaChart, BarChart, DoughnutChart, ChartWrapper
+│   │   │   │                    # SankeyChart, WaterfallChart, TreemapChart
+│   │   │   │                    # GaugeChart, CalendarHeatmap, YoYOverlay
+│   │   │   │                    # InflationTracker, StackedBarChart
+│   │   │   │                    # NetWorthForecast, SparkLine
 │   │   │   ├── dropzone/        # File upload dropzone
-│   │   │   └── ui/              # Button, Card, Badge
+│   │   │   └── ui/              # Button, Card, Badge, AlertBar, BillsStrip
+│   │   │                        # BudgetVelocity, TimeRangeSelect
 │   │   ├── server/
+│   │   │   ├── analytics.ts     # Phase 4 analytics queries (5 tab data functions)
 │   │   │   ├── app-state.ts     # Singleton: db instance, rules cache
 │   │   │   ├── anomalies.ts     # Spending anomaly detection
 │   │   │   ├── backup.ts        # File backup before writes
@@ -120,7 +139,8 @@ cashew/
 │   │   ├── constants.ts         # Bank profiles, default accounts
 │   │   └── types.ts             # TypeScript interfaces
 │   └── routes/
-│       ├── +page.svelte         # Dashboard
+│       ├── +page.svelte         # Enhanced dashboard (KPI cards, budget pacing)
+│       ├── analytics/           # Analytics Lab (6-tab deep dive)
 │       ├── +layout.svelte       # Nav layout + dark mode
 │       ├── import/              # CSV import (3-step wizard)
 │       │   └── pdf/             # PDF extraction endpoint
@@ -132,6 +152,7 @@ cashew/
 │       ├── manual/              # Manual transaction entry
 │       └── api/
 │           ├── accounts/        # GET accounts
+│           ├── analytics/       # GET overview, cashflow, trends, categories, projections
 │           ├── anomalies/       # GET spending anomalies
 │           ├── categories/      # CRUD categories
 │           ├── budgets/         # CRUD budgets
@@ -154,7 +175,10 @@ cashew/
 └── docs/
     ├── DESIGN.md                # Wise-inspired design system
     ├── phase2-roadmap.md        # Phase 2 (complete)
-    ├── phase3-roadmap.md        # Phase 3 features & build order
+    ├── phase3-roadmap.md        # Phase 3 (complete)
+    ├── phase4/                  # Phase 4 spec
+    ├── superpowers/specs/       # Phase 4 design spec
+    ├── superpowers/plans/       # Phase 4 implementation plan
     └── pdf-process/             # Reference Docling implementation
 ```
 
@@ -286,6 +310,15 @@ The Ollama client sends a strict system prompt that trains the model on Indian b
 ## Design System
 
 Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius, near-black text (`#0e0f0c`) on white. Dark mode uses `#7bc043` accent on `#0e0f0c` background. See `docs/DESIGN.md` for full spec.
+
+## Development History
+
+| Phase | Theme | Status | Key Deliverables |
+|-------|-------|--------|-----------------|
+| Phase 1 | MVP | Complete | SvelteKit app, ledger parser, SQLite, CSV import, dashboard skeleton |
+| Phase 2 | Core Features | Complete | Bank profiles, duplicate detection, regex rules, review inbox, dashboard charts, budgets |
+| Phase 3 | AI & Polish | Complete | Ollama v2 (deterministic), AI feedback loop, recurring detection, anomaly detection, dark mode, mobile responsive, tags |
+| Phase 4 | Analytics | Complete | Enhanced home dashboard (KPI sparklines, budget pacing, alerts), Analytics Lab with 6 tabs (Overview, Cash Flow, Trends, Categories, Recurring, Projections), Sankey/waterfall/heatmap/treemap/gauge charts, financial year support, net worth forecasting |
 
 ## License
 
