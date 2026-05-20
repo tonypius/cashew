@@ -5,6 +5,9 @@
 	import GaugeChart from '$lib/components/charts/GaugeChart.svelte';
 	import SankeyChart from '$lib/components/charts/SankeyChart.svelte';
 	import WaterfallChart from '$lib/components/charts/WaterfallChart.svelte';
+	import CalendarHeatmap from '$lib/components/charts/CalendarHeatmap.svelte';
+	import YoYOverlay from '$lib/components/charts/YoYOverlay.svelte';
+	import InflationTracker from '$lib/components/charts/InflationTracker.svelte';
 
 	const tabs = [
 		{ id: 'overview', label: 'Overview' },
@@ -176,6 +179,28 @@
 		<Card title="Monthly Waterfall">
 			{#if data?.waterfall?.length > 0}
 				<WaterfallChart data={data.waterfall} />
+			{:else}
+				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+			{/if}
+		</Card>
+	{:else if activeTab === 'trends'}
+		<Card title="Year-over-Year Seasonality">
+			{#if data?.yoy?.length > 0}
+				<YoYOverlay data={data.yoy} />
+			{:else}
+				<p class="text-center py-8" style="color: var(--color-text-muted);">Need multiple years of data</p>
+			{/if}
+		</Card>
+		<Card title="Category Inflation Tracker">
+			{#if data?.inflation?.length > 0}
+				<InflationTracker data={data.inflation} />
+			{:else}
+				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+			{/if}
+		</Card>
+		<Card title="Spending Density Heatmap">
+			{#if data?.heatmap?.length > 0}
+				<CalendarHeatmap data={data.heatmap} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
