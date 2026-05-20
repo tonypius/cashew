@@ -8,6 +8,8 @@
 	import CalendarHeatmap from '$lib/components/charts/CalendarHeatmap.svelte';
 	import YoYOverlay from '$lib/components/charts/YoYOverlay.svelte';
 	import InflationTracker from '$lib/components/charts/InflationTracker.svelte';
+	import TreemapChart from '$lib/components/charts/TreemapChart.svelte';
+	import StackedBarChart from '$lib/components/charts/StackedBarChart.svelte';
 
 	const tabs = [
 		{ id: 'overview', label: 'Overview' },
@@ -201,6 +203,21 @@
 		<Card title="Spending Density Heatmap">
 			{#if data?.heatmap?.length > 0}
 				<CalendarHeatmap data={data.heatmap} />
+			{:else}
+				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+			{/if}
+		</Card>
+	{:else if activeTab === 'categories'}
+		<Card title="Spending Treemap">
+			{#if data?.treemap?.length > 0}
+				<TreemapChart data={data.treemap} />
+			{:else}
+				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+			{/if}
+		</Card>
+		<Card title="Category Breakdown Over Time">
+			{#if data?.stackedBar?.length > 0}
+				<StackedBarChart data={data.stackedBar} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
