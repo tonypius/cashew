@@ -4,7 +4,7 @@
 	"version": "0.0.1",
 	"type": "module",
 	"scripts": {
-		"dev": "vite dev",
+		"dev": "vite dev --host",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
@@ -30,6 +30,10 @@
 	"dependencies": {
 		"better-sqlite3": "^12.10.0",
 		"chart.js": "^4.5.1",
+		"chartjs-chart-matrix": "^3.0.4",
+		"chartjs-chart-sankey": "^0.14.0",
+		"chartjs-chart-treemap": "^3.1.0",
+		"echarts": "^6.1.0",
 		"papaparse": "^5.5.3"
 	}
 }
