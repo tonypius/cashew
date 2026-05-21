@@ -14,6 +14,10 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 - Per-row error tracking (missing date, no amount, parse failures)
 - PDF import via Docling (table extraction from password-protected statements)
 - Legacy ledger import script (`scripts/import-ledger.ts`) for migrating from other tools
+  - `--account <account>` — contra account for single-posting transactions (required if any exist)
+  - `--no-ai` — skip Ollama AI classification
+  - `--names Tony,Priya` — extract person names from account paths as tags
+  - Auto-syncs `categories.json` with all accounts after import
 
 ### AI Categorization (Ollama)
 - Deterministic engine: `temperature: 0.0`, JSON schema guardrails, enum-locked categories
@@ -218,9 +222,11 @@ To migrate transactions from another tool's `.ledger` file:
 
 ```bash
 # Basic import — preview first, then commit
-npx tsx scripts/import-ledger.ts /path/to/old.ledger --dry-run
-npx tsx scripts/import-ledger.ts /path/to/old.ledger
+npx tsx scripts/import-ledger.ts /path/to/old.ledger --account Assets:Bank:HDFC --no-ai --dry-run
+npx tsx scripts/import-ledger.ts /path/to/old.ledger --account Assets:Bank:HDFC --no-ai
 ```
+
+The `--account` flag is required when the source file contains single-posting transactions (expense or income only, no contra bank/credit-card account). The script synthesizes the missing posting with the inverted amount. The `--no-ai` flag skips Ollama classification for faster imports.
 
 #### Name Extraction (`--names`)
 
