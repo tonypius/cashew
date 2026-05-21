@@ -727,6 +727,19 @@ if (existsSync(journalPath)) {
 const newContent = '\n' + newTxns.map(formatTransaction).join('\n');
 appendFileSync(journalPath, newContent);
 
+// --- Sync categories.json ---
+const categoriesPath = join(CWD, 'data', 'categories.json');
+const allAccounts = new Set<string>();
+const reloadedTxns = parseLedger(journalPath);
+for (const txn of reloadedTxns) {
+	for (const posting of txn.postings) {
+		allAccounts.add(posting.account);
+	}
+}
+const sorted = [...allAccounts].sort();
+writeFileSync(categoriesPath, JSON.stringify(sorted, null, 2) + '\n');
+console.log(`Categories sync: ${sorted.length} accounts written to categories.json`);
+
 console.log(`\n=== IMPORT COMPLETE ===`);
 console.log(`Imported:        ${newTxns.length} transactions`);
 console.log(`Skipped:         ${duplicates} duplicates`);
