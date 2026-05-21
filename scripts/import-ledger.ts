@@ -523,18 +523,20 @@ let ollamaAvailable = false;
 let ollamaUrl = 'http://localhost:11434';
 let ollamaModel = 'qwen2.5-coder:7b-instruct-q8_0';
 const settingsPath = join(CWD, 'data', 'settings.json');
-if (existsSync(settingsPath)) {
+if (!noAi && existsSync(settingsPath)) {
 	try {
 		const settings = JSON.parse(readFileSync(settingsPath, 'utf-8'));
 		ollamaUrl = settings.ollamaUrl || ollamaUrl;
 		ollamaModel = settings.ollamaModel || ollamaModel;
 	} catch { /* use defaults */ }
 }
-try {
-	const res = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
-	ollamaAvailable = res.ok;
-} catch {
-	ollamaAvailable = false;
+if (!noAi) {
+	try {
+		const res = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
+		ollamaAvailable = res.ok;
+	} catch {
+		ollamaAvailable = false;
+	}
 }
 
 // Find uncategorized transactions and try to categorize
@@ -662,7 +664,7 @@ ${JSON.stringify(accounts)}`;
 			console.log(`  AI classification failed: ${e.message}`);
 		}
 	} else if (stillUncategorized.length > 0 && !ollamaAvailable) {
-		console.log(`  Ollama not available — skipping AI classification for ${stillUncategorized.length} transactions`);
+		console.log(`  Ollama not available — skipping AI classification for ${stillUncategorized.length} transactions. Use --no-ai to suppress this message.`);
 	} else if (stillUncategorized.length > 0 && allKnownAccounts.size === 0) {
 		console.log(`  No expense accounts found — import some categorized transactions first so AI has categories to suggest.`);
 	}
