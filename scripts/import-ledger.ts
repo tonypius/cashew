@@ -141,9 +141,10 @@ function formatTransaction(txn: ParsedTransaction): string {
 		result += `    ; tags: ${txn.metadata.tags.join(' ')}\n`;
 	}
 
+	const maxAcctLen = Math.max(...txn.postings.map(p => p.account.length), 30);
 	for (const posting of txn.postings) {
 		const amountStr = formatAmount(posting.amount, posting.commodity);
-		result += `    ${posting.account.padEnd(30)}${amountStr}\n`;
+		result += `    ${posting.account.padEnd(maxAcctLen + 2)}${amountStr}\n`;
 	}
 
 	return result;
