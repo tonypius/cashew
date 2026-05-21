@@ -138,7 +138,7 @@
 	{:else if activeTab === 'recurring'}
 		{@const fixed = recurringList.filter((r: any) => r.cadence === 'monthly')}
 		{@const fixedTotal = fixed.reduce((s: number, r: any) => s + r.avgAmount, 0)}
-		{@const totalIncome = data?.stats?.avgIncome || 1}
+		{@const totalIncome = data?.quickStats?.monthIncome || 1}
 		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
 			<Card title="Fixed Commitments">
 				<p class="text-2xl font-bold" style="color: var(--color-danger);">₹{(fixedTotal / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
@@ -321,8 +321,8 @@
 				{/if}
 			</Card>
 			<Card title="Net Worth Forecast (6 months)">
-				{#if data?.netWorthForecast?.actual?.length > 0}
-					<NetWorthForecast actual={data.netWorthForecast.actual} forecast={data.netWorthForecast.forecast} />
+				{#if data?.netWorthForecast?.length > 0}
+					<NetWorthForecast data={data.netWorthForecast} />
 				{:else}
 					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 				{/if}

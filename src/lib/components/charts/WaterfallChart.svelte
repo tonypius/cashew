@@ -2,7 +2,7 @@
 	import { Chart } from 'chart.js/auto';
 
 	interface Props {
-		data: { label: string; value: number; isTotal: boolean }[];
+		data: { label: string; value: number; type: string }[];
 	}
 
 	let { data }: Props = $props();
@@ -24,7 +24,7 @@
 		for (const item of data) {
 			labels.push(item.label);
 
-			if (item.isTotal) {
+			if (item.type === 'income' || item.type === 'net') {
 				const base = Math.min(0, item.value);
 				const top = Math.max(0, item.value);
 				spacerData.push(base);

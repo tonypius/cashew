@@ -1,11 +1,18 @@
 <script lang="ts">
 	import { Chart } from 'chart.js/auto';
 
-	interface Props {
-		actual: { date: string; actual: number }[];
-		forecast: { date: string; projected: number; upper: number; lower: number }[];
+	interface ForecastPoint {
+		month: string;
+		actual?: number | null;
+		forecast?: number | null;
+		upper?: number | null;
+		lower?: number | null;
 	}
-	let { actual, forecast }: Props = $props();
+
+	interface Props {
+		data: ForecastPoint[];
+	}
+	let { data }: Props = $props();
 
 	const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -22,30 +29,35 @@
 	let chart: Chart | null = null;
 
 	$effect(() => {
-		if (!canvas) return;
+		if (!canvas || !data || data.length === 0) return;
 
-		// Build combined labels
-		const allDates: string[] = [
-			...actual.map((a) => a.date),
-			...forecast.map((f) => f.date)
-		];
-		const labels = allDates.map(formatLabel);
+		const labels = data.map((d) => formatLabel(d.month));
 
-		const actualCount = actual.length;
+		// Actual line: values where actual is present, null elsewhere
+		const actualData = data.map((d) => d.actual ?? null);
 
-		// Actual data: values for actual period, null for forecast period
-		const actualData = [
-			...actual.map((a) => a.actual),
-			...forecast.map(() => null)
-		];
+		// Find last actual index for bridging
+		const lastActualIdx = data.reduce((acc: number, d, i) => (d.actual != null ? i : acc), -1);
+		const lastActualValue = lastActualIdx >= 0 ? data[lastActualIdx].actual : null;
 
-		// Bridge pattern: null for actual (except last point) + forecast values
-		const bridgePrefix = actual.slice(0, -1).map(() => null);
-		const lastActual = actual.length > 0 ? actual[actual.length - 1].actual : null;
+		// Projected line: null until last actual, then bridge + forecast values
+		const projectedData = data.map((d, i) => {
+			if (i < lastActualIdx) return null;
+			if (i === lastActualIdx) return lastActualValue;
+			return d.forecast ?? null;
+		});
 
-		const projectedData = [...bridgePrefix, lastActual, ...forecast.map((f) => f.projected)];
-		const upperData = [...bridgePrefix, lastActual, ...forecast.map((f) => f.upper)];
-		const lowerData = [...bridgePrefix, lastActual, ...forecast.map((f) => f.lower)];
+		const upperData = data.map((d, i) => {
+			if (i < lastActualIdx) return null;
+			if (i === lastActualIdx) return lastActualValue;
+			return d.upper ?? null;
+		});
+
+		const lowerData = data.map((d, i) => {
+			if (i < lastActualIdx) return null;
+			if (i === lastActualIdx) return lastActualValue;
+			return d.lower ?? null;
+		});
 
 		const chartData = {
 			labels,
