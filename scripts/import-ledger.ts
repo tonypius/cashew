@@ -292,6 +292,7 @@ function computeHash(date: string, amount: number, payee: string, account: strin
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
+const noAi = args.includes('--no-ai');
 const namesFlag = args.find((a) => a.startsWith('--names'));
 let names: string[] = [];
 if (namesFlag) {
@@ -300,10 +301,16 @@ if (namesFlag) {
 		names = val.split(',').map((n) => n.trim()).filter(Boolean);
 	}
 }
+const accountFlag = args.find((a) => a.startsWith('--account'));
+let contraAccount: string | null = null;
+if (accountFlag) {
+	contraAccount = accountFlag.includes('=') ? accountFlag.split('=')[1] : args[args.indexOf(accountFlag) + 1];
+	if (contraAccount && contraAccount.startsWith('--')) contraAccount = null;
+}
 const sourcePath = args.find((a) => !a.startsWith('--'));
 
 if (!sourcePath) {
-	console.error('Usage: npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya]');
+	console.error('Usage: npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya] [--account Assets:Bank:HDFC] [--no-ai]');
 	process.exit(1);
 }
 
@@ -317,10 +324,12 @@ const journalPath = join(CWD, 'data', 'journal.ledger');
 const backupDir = join(CWD, 'data', 'backups');
 
 console.log(`\n=== Cashew Ledger Import v2 ===`);
-console.log(`Source: ${sourcePath}`);
-console.log(`Target: ${journalPath}`);
-console.log(`Mode:   ${dryRun ? 'DRY RUN (no changes)' : 'LIVE'}`);
-console.log(`Names:  ${names.length > 0 ? names.join(', ') : '(none)'}\n`);
+console.log(`Source:   ${sourcePath}`);
+console.log(`Target:   ${journalPath}`);
+console.log(`Mode:     ${dryRun ? 'DRY RUN (no changes)' : 'LIVE'}`);
+console.log(`Names:    ${names.length > 0 ? names.join(', ') : '(none)'}`);
+console.log(`Account:  ${contraAccount || '(auto)'}`);
+console.log(`AI:       ${noAi ? 'disabled' : 'auto-detect'}\n`);
 
 // Parse source file
 const sourceTxns = parseLedger(sourcePath);
@@ -418,6 +427,30 @@ if (normalizationLog.size > 0) {
 	for (const [, info] of normalizationLog) {
 		console.log(`  ${info.from.padEnd(40)} → ${info.to.padEnd(30)} (${info.tags.join(' ')})`);
 	}
+}
+
+// --- Contra account backfill for single-posting transactions ---
+const singlePostingTxns = sourceTxns.filter(t => t.postings.length === 1);
+if (singlePostingTxns.length > 0 && !contraAccount) {
+	console.error(`\nERROR: ${singlePostingTxns.length} transactions have only one posting (no contra account).`);
+	console.error('Use --account <account> to specify the contra account for these transactions.');
+	console.error('Example: --account Assets:Bank:HDFC\n');
+	process.exit(1);
+}
+if (singlePostingTxns.length > 0 && contraAccount) {
+	let backfilled = 0;
+	for (const txn of sourceTxns) {
+		if (txn.postings.length === 1) {
+			const [p] = txn.postings;
+			txn.postings.push({
+				account: contraAccount,
+				amount: -p.amount,
+				commodity: p.commodity
+			});
+			backfilled++;
+		}
+	}
+	console.log(`\nContra account backfill: ${backfilled} transactions → ${contraAccount}`);
 }
 
 // --- Step 3: Dedup ---
