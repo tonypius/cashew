@@ -60,7 +60,8 @@
 		]);
 		data = await dashRes.json();
 		anomalies = await anomRes.json();
-		const recurring: any[] = await recurRes.json();
+		const recurringResp = await recurRes.json();
+			const recurring: any[] = Array.isArray(recurringResp) ? recurringResp : (recurringResp.recurring || []);
 		const due = recurring.filter((r: any) => r.cadence === 'monthly');
 		recurringDue = {
 			total: due.reduce((s: number, r: any) => s + r.avgAmount, 0),

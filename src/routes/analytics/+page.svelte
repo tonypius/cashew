@@ -47,18 +47,21 @@
 
 	async function loadData() {
 		loading = true;
-		try {
-			const res = await fetch(`/api/analytics/${activeTab}?range=${range}`);
-			data = await res.json();
-		} catch {
-			data = null;
-		}
 		if (activeTab === 'recurring') {
+			data = null;
 			try {
 				const recurRes = await fetch('/api/recurring');
-				recurringList = await recurRes.json();
+				const recurData = await recurRes.json();
+				recurringList = Array.isArray(recurData) ? recurData : (recurData.recurring || []);
 			} catch {
 				recurringList = [];
+			}
+		} else {
+			try {
+				const res = await fetch(`/api/analytics/${activeTab}?range=${range}`);
+				data = await res.json();
+			} catch {
+				data = null;
 			}
 		}
 		loading = false;

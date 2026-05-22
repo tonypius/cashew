@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Chart } from 'chart.js/auto';
-	import 'chartjs-chart-sankey';
+	import { SankeyController, Flow } from 'chartjs-chart-sankey';
+	Chart.register(SankeyController, Flow);
 
 	interface Props {
 		data: { from: string; to: string; flow: number }[];

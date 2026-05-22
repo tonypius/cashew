@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Chart } from 'chart.js/auto';
-	import 'chartjs-chart-treemap';
+	import { TreemapController, TreemapElement } from 'chartjs-chart-treemap';
+	Chart.register(TreemapController, TreemapElement);
 
 	interface Props {
 		data: { category: string; parent: string; amount: number }[];
