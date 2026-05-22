@@ -54,11 +54,13 @@ export const GET: RequestHandler = async ({ url }) => {
 		const postings = db
 			.prepare('SELECT account, amount, commodity, note FROM postings WHERE transaction_id = ?')
 			.all(row.id) as any[];
+		const metaRow = db.prepare('SELECT metadata FROM transactions WHERE id = ?').get(row.id) as any;
 		return {
 			id: row.id,
 			date: row.date,
 			payee: row.payee,
 			state: row.state,
+			metadata: metaRow?.metadata ? JSON.parse(metaRow.metadata) : undefined,
 			postings: postings.map((p) => ({
 				account: p.account,
 				amount: p.amount,
@@ -88,7 +90,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		const { db } = getAppState();
 
 		const matchingRows = db.prepare(`
-			SELECT DISTINCT t.id, t.date, t.payee, t.state, t.code
+			SELECT DISTINCT t.id, t.date, t.payee, t.state, t.code, t.metadata
 			FROM transactions t
 			JOIN postings p ON p.transaction_id = t.id
 			WHERE t.payee = ? AND p.account = 'Expenses:Uncategorized'
@@ -121,13 +123,15 @@ export const POST: RequestHandler = async ({ request }) => {
 					: p
 			);
 
+			const bulkMeta = row.metadata ? JSON.parse(row.metadata) : undefined;
 			const newTxn: Transaction = {
 				id: 0,
 				date: row.date,
 				payee: row.payee,
 				state: 'cleared',
 				code: row.code,
-				postings: newPostings
+				postings: newPostings,
+				metadata: bulkMeta
 			};
 
 			db.prepare('DELETE FROM postings WHERE transaction_id = ?').run(row.id);
@@ -151,7 +155,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const { db } = getAppState();
 
-	const txnRow = db.prepare('SELECT date, payee, code FROM transactions WHERE id = ?').get(transactionId) as any;
+	const txnRow = db.prepare('SELECT date, payee, code, metadata FROM transactions WHERE id = ?').get(transactionId) as any;
 	if (!txnRow) {
 		return json({ error: 'Transaction not found' }, { status: 404 });
 	}

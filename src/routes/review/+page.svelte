@@ -21,11 +21,36 @@
 	// Rule tweaking state
 	let rulePrompt = $state<{ txnId: number; payee: string; account: string; pattern: string } | null>(null);
 
+	// Tag editing state
+	let editingTags = $state<number | null>(null);
+	let tagInput = $state('');
+
 	// Keyboard navigation state
 	let focusedIndex = $state(-1);
 
 	function escapeRegex(str: string): string {
 		return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').toLowerCase();
+	}
+
+	function getTags(txn: Transaction): string[] {
+		return txn.metadata?.tags || [];
+	}
+
+	function startEditTags(txnId: number, currentTags: string[]) {
+		editingTags = txnId;
+		tagInput = currentTags.join(' ');
+	}
+
+	async function saveTags(txnId: number) {
+		const tags = tagInput.trim().split(/\s+/).filter(Boolean).map((t) => t.startsWith('#') ? t : '#' + t);
+		await fetch('/api/tags', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ transactionId: txnId, tags })
+		});
+		editingTags = null;
+		tagInput = '';
+		await loadReview();
 	}
 
 	function getAccountIndex(txnId: number): number {
@@ -404,6 +429,37 @@
 									{posting.account}
 								{/if}
 							{/each}
+						</div>
+						<div class="mt-1">
+							{#if editingTags === txn.id}
+								<div class="flex items-center gap-1">
+									<input
+										type="text"
+										bind:value={tagInput}
+										placeholder="#tag1 #tag2"
+										class="w-32 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-2 py-0.5 text-xs"
+										onkeydown={(e) => {
+											if (e.key === 'Enter') saveTags(txn.id);
+											if (e.key === 'Escape') editingTags = null;
+										}}
+									/>
+									<button onclick={() => saveTags(txn.id)} class="text-xs text-[#054d28] font-medium">Save</button>
+									<button onclick={() => editingTags = null} class="text-xs text-[#868685]">Cancel</button>
+								</div>
+							{:else}
+								<button
+									onclick={() => startEditTags(txn.id, getTags(txn))}
+									class="text-xs text-[#868685] hover:text-[#0e0f0c] cursor-pointer"
+								>
+									{#if tags.length > 0}
+										{#each tags as tag}
+											<span class="inline-block rounded-full bg-[rgba(159,232,112,0.15)] px-2 py-0.5 mr-1">{tag}</span>
+										{/each}
+									{:else}
+										+tag
+									{/if}
+								</button>
+							{/if}
 						</div>
 					</div>
 					<div class="flex items-center gap-2">
