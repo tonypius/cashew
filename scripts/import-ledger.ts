@@ -359,7 +359,7 @@ for (const match of refundMatches) {
 		);
 		match.refundTxn.postings = [
 			{ account: match.originalAccount, amount: -Math.abs(amount.amount), commodity: amount.commodity },
-			{ account: bankAcct?.account || 'Assets:Bank:Unknown', amount: Math.abs(amount.amount), commodity: amount.commodity }
+			{ account: bankAcct?.account || contraAccount || 'Assets:Bank:Unknown', amount: Math.abs(amount.amount), commodity: amount.commodity }
 		];
 	}
 }
@@ -376,7 +376,7 @@ for (const reimb of reimbursements) {
 		);
 		reimb.postings = [
 			{ account: 'Expenses:Uncategorized', amount: -Math.abs(amount.amount), commodity: amount.commodity },
-			{ account: bankAcct?.account || 'Assets:Bank:Unknown', amount: Math.abs(amount.amount), commodity: amount.commodity }
+			{ account: bankAcct?.account || contraAccount || 'Assets:Bank:Unknown', amount: Math.abs(amount.amount), commodity: amount.commodity }
 		];
 	}
 }
