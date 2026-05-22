@@ -5,7 +5,7 @@
  * into Cashew's journal.
  *
  * Usage:
- *   npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya]
+ *   npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya] [--tag #personal]
  *
  * Features:
  *   - Parses standard ledger-cli format
@@ -307,10 +307,17 @@ if (accountFlag) {
 	contraAccount = accountFlag.includes('=') ? accountFlag.split('=')[1] : args[args.indexOf(accountFlag) + 1];
 	if (contraAccount && contraAccount.startsWith('--')) contraAccount = null;
 }
+const tagFlag = args.find((a) => a.startsWith('--tag'));
+let importTag: string | null = null;
+if (tagFlag) {
+	importTag = tagFlag.includes('=') ? tagFlag.split('=')[1] : args[args.indexOf(tagFlag) + 1];
+	if (importTag && importTag.startsWith('--')) importTag = null;
+	if (importTag && !importTag.startsWith('#')) importTag = '#' + importTag;
+}
 const sourcePath = args.find((a) => !a.startsWith('--'));
 
 if (!sourcePath) {
-	console.error('Usage: npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya] [--account Assets:Bank:HDFC] [--no-ai]');
+	console.error('Usage: npx tsx scripts/import-ledger.ts <source.ledger> [--dry-run] [--names Tony,Priya] [--account Assets:Bank:HDFC] [--tag #personal] [--no-ai]');
 	process.exit(1);
 }
 
@@ -329,6 +336,7 @@ console.log(`Target:   ${journalPath}`);
 console.log(`Mode:     ${dryRun ? 'DRY RUN (no changes)' : 'LIVE'}`);
 console.log(`Names:    ${names.length > 0 ? names.join(', ') : '(none)'}`);
 console.log(`Account:  ${contraAccount || '(auto)'}`);
+console.log(`Tag:      ${importTag || '(none)'}`);
 console.log(`AI:       ${noAi ? 'disabled' : 'auto-detect'}\n`);
 
 // Parse source file
@@ -680,6 +688,18 @@ ${JSON.stringify(accounts)}`;
 	if (rulesMatched === 0 && aiMatched === 0) {
 		console.log(`  No rules or AI matches found. All ${uncategorizedTxns.length} transactions left uncategorized.`);
 	}
+}
+
+// --- Apply mandatory tag ---
+if (importTag) {
+	for (const txn of newTxns) {
+		const tags = txn.metadata?.tags ? [...txn.metadata.tags] : [];
+		if (!tags.includes(importTag)) {
+			tags.push(importTag);
+			txn.metadata = { tags: [...new Set(tags)] };
+		}
+	}
+	console.log(`Tag applied:     ${importTag} -> ${newTxns.length} transactions\n`);
 }
 
 // --- Preview ---
