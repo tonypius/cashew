@@ -451,8 +451,8 @@
 									onclick={() => startEditTags(txn.id, getTags(txn))}
 									class="text-xs text-[#868685] hover:text-[#0e0f0c] cursor-pointer"
 								>
-									{#if tags.length > 0}
-										{#each tags as tag}
+									{#if getTags(txn).length > 0}
+										{#each getTags(txn) as tag}
 											<span class="inline-block rounded-full bg-[rgba(159,232,112,0.15)] px-2 py-0.5 mr-1">{tag}</span>
 										{/each}
 									{:else}
