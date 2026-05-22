@@ -6,6 +6,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 	let activeCategory = $state('');
@@ -15,7 +16,7 @@
 	}
 
 	let categories = $derived(() => {
-		const cats = [...new Set(data.map((d) => d.category))];
+		const cats = [...new Set(rawData.map((d) => d.category))];
 		return cats.slice(0, 8);
 	});
 
@@ -28,7 +29,7 @@
 
 	let filteredData = $derived(() => {
 		if (!activeCategory) return [];
-		return data.filter((d) => d.category === activeCategory);
+		return rawData.filter((d) => d.category === activeCategory);
 	});
 
 	let pctChange = $derived(() => {

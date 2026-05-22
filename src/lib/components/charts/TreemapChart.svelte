@@ -8,6 +8,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 
@@ -24,7 +25,7 @@
 
 	$effect(() => {
 		if (!canvas) return;
-		if (data.length === 0) return;
+		if (rawData.length === 0) return;
 
 		// Destroy and recreate on data change
 		if (chart) {
@@ -36,7 +37,7 @@
 			type: 'treemap' as any,
 			data: {
 				datasets: [{
-					tree: data,
+					tree: rawData,
 					key: 'amount',
 					groups: ['category'],
 					backgroundColor: (ctx: any) => COLORS[ctx.dataIndex % COLORS.length],

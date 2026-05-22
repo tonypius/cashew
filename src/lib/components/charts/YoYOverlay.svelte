@@ -6,6 +6,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 
@@ -18,14 +19,14 @@
 
 	let chartConfig = $derived.by(() => {
 		const yearSet = new Set<number>();
-		for (const d of data) {
+		for (const d of rawData) {
 			yearSet.add(d.year);
 		}
 		const years = [...yearSet].sort();
 		const latestYear = years[years.length - 1];
 
 		const datasets = years.map((year, i) => {
-			const yearData = data.filter((d) => d.year === year);
+			const yearData = rawData.filter((d) => d.year === year);
 			const monthValues: (number | null)[] = monthLabels.map((_, mi) => {
 				const match = yearData.find((d) => d.month === mi + 1);
 				return match ? match.total : null;

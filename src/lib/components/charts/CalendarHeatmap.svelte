@@ -10,6 +10,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 
 	let container: HTMLDivElement | undefined = $state();
 	let chart: echarts.ECharts | null = null;
@@ -20,7 +21,7 @@
 
 	let years = $derived(() => {
 		const yearSet = new Set<number>();
-		for (const d of data) {
+		for (const d of rawData) {
 			yearSet.add(parseInt(d.date.substring(0, 4)));
 		}
 		return [...yearSet].sort();
@@ -30,7 +31,7 @@
 		const yearList = years();
 		if (yearList.length === 0) return {};
 
-		const seriesData = data.map((d) => [d.date, d.amount]);
+		const seriesData = rawData.map((d) => [d.date, d.amount]);
 
 		return {
 			tooltip: {
@@ -42,7 +43,7 @@
 			},
 			visualMap: {
 				min: 0,
-				max: Math.max(...data.map((d) => d.amount), 1),
+				max: Math.max(...rawData.map((d) => d.amount), 1),
 				type: 'continuous' as const,
 				orient: 'horizontal' as const,
 				left: 'center',

@@ -6,6 +6,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 
@@ -21,7 +22,7 @@
 
 		let cumulative = 0;
 
-		for (const item of data) {
+		for (const item of rawData) {
 			labels.push(item.label);
 
 			if (item.type === 'income' || item.type === 'net') {

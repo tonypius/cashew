@@ -6,6 +6,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 
 	const colors = ['#9fe870', '#054d28', '#d03238', '#ffd11a', '#ffc091', '#454745', '#868685', '#e8ebe6'];
 
@@ -19,10 +20,10 @@
 	}
 
 	let chartData = $derived({
-		labels: data.map((d) => shortenAccount(d.account)),
+		labels: rawData.map((d) => shortenAccount(d.account)),
 		datasets: [{
-			data: data.map((d) => d.amount),
-			backgroundColor: data.map((_, i) => colors[i % colors.length]),
+			data: rawData.map((d) => d.amount),
+			backgroundColor: rawData.map((_, i) => colors[i % colors.length]),
 			borderWidth: 0,
 			hoverOffset: 6
 		}]

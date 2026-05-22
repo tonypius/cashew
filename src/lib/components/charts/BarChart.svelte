@@ -6,6 +6,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 
 	const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -19,17 +20,17 @@
 	}
 
 	let chartData = $derived({
-		labels: data.map((d) => formatLabel(d.month)),
+		labels: rawData.map((d) => formatLabel(d.month)),
 		datasets: [
 			{
 				label: 'Income',
-				data: data.map((d) => d.income),
+				data: rawData.map((d) => d.income),
 				backgroundColor: '#9fe870',
 				borderRadius: 6
 			},
 			{
 				label: 'Expenses',
-				data: data.map((d) => d.expenses),
+				data: rawData.map((d) => d.expenses),
 				backgroundColor: '#d03238',
 				borderRadius: 6
 			}

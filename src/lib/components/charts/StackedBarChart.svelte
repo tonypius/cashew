@@ -6,6 +6,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 
@@ -23,21 +24,21 @@
 
 	$effect(() => {
 		if (!canvas) return;
-		if (data.length === 0) return;
+		if (rawData.length === 0) return;
 
 		// Collect all unique category names in order of first appearance
 		const categorySet = new Set<string>();
-		for (const row of data) {
+		for (const row of rawData) {
 			for (const cat of Object.keys(row.categories)) {
 				if (!categorySet.has(cat)) categorySet.add(cat);
 			}
 		}
 		const categories = Array.from(categorySet);
 
-		const labels = data.map((d) => formatMonthLabel(d.month));
+		const labels = rawData.map((d) => formatMonthLabel(d.month));
 		const datasets = categories.map((cat, i) => ({
 			label: cat.split(':').pop() || cat,
-			data: data.map((d) => d.categories[cat] ?? 0),
+			data: rawData.map((d) => d.categories[cat] ?? 0),
 			backgroundColor: COLORS[i % COLORS.length],
 			borderWidth: 0
 		}));

@@ -13,6 +13,7 @@
 		data: ForecastPoint[];
 	}
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 
 	const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -29,31 +30,31 @@
 	let chart: Chart | null = null;
 
 	$effect(() => {
-		if (!canvas || !data || data.length === 0) return;
+		if (!canvas || !data || rawData.length === 0) return;
 
-		const labels = data.map((d) => formatLabel(d.month));
+		const labels = rawData.map((d) => formatLabel(d.month));
 
 		// Actual line: values where actual is present, null elsewhere
-		const actualData = data.map((d) => d.actual ?? null);
+		const actualData = rawData.map((d) => d.actual ?? null);
 
 		// Find last actual index for bridging
-		const lastActualIdx = data.reduce((acc: number, d, i) => (d.actual != null ? i : acc), -1);
-		const lastActualValue = lastActualIdx >= 0 ? data[lastActualIdx].actual : null;
+		const lastActualIdx = rawData.reduce((acc: number, d, i) => (d.actual != null ? i : acc), -1);
+		const lastActualValue = lastActualIdx >= 0 ? rawData[lastActualIdx].actual : null;
 
 		// Projected line: null until last actual, then bridge + forecast values
-		const projectedData = data.map((d, i) => {
+		const projectedData = rawData.map((d, i) => {
 			if (i < lastActualIdx) return null;
 			if (i === lastActualIdx) return lastActualValue;
 			return d.forecast ?? null;
 		});
 
-		const upperData = data.map((d, i) => {
+		const upperData = rawData.map((d, i) => {
 			if (i < lastActualIdx) return null;
 			if (i === lastActualIdx) return lastActualValue;
 			return d.upper ?? null;
 		});
 
-		const lowerData = data.map((d, i) => {
+		const lowerData = rawData.map((d, i) => {
 			if (i < lastActualIdx) return null;
 			if (i === lastActualIdx) return lastActualValue;
 			return d.lower ?? null;

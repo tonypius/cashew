@@ -8,6 +8,7 @@
 	}
 
 	let { data }: Props = $props();
+	let rawData = $derived(JSON.parse(JSON.stringify(data)) as Props['data']);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 
@@ -35,7 +36,7 @@
 	}
 
 	function createChart() {
-		if (!canvas || data.length === 0) return;
+		if (!canvas || rawData.length === 0) return;
 
 		if (chart) {
 			chart.destroy();
@@ -47,14 +48,14 @@
 			data: {
 				datasets: [{
 					label: 'Cash Flow',
-					data: data,
+					data: rawData,
 					colorFrom: (c: any) => getNodeColor(c.dataset.data[c.dataIndex].from),
 					colorTo: (c: any) => getNodeColor(c.dataset.data[c.dataIndex].to),
 					colorMode: 'gradient',
 					alpha: 0.9,
 					size: 'max',
 					labels: Object.fromEntries(
-						[...new Set(data.flatMap((d: any) => [d.from, d.to]))].map((k: any) => [k, k])
+						[...new Set(rawData.flatMap((d: any) => [d.from, d.to]))].map((k: any) => [k, k])
 					)
 				}]
 			},
@@ -79,7 +80,7 @@
 
 	$effect(() => {
 		// Track data to trigger re-creation
-		const _data = data;
+		const _data = rawData;
 		void _data;
 		if (canvas) {
 			createChart();
