@@ -229,6 +229,16 @@ npx tsx scripts/import-ledger.ts /path/to/old.ledger --account Assets:Bank:HDFC 
 
 The `--account` flag is required when the source file contains single-posting transactions (expense or income only, no contra bank/credit-card account). The script synthesizes the missing posting with the inverted amount. The `--no-ai` flag skips Ollama classification for faster imports.
 
+#### Tagging (`--tag`)
+
+Apply a mandatory tag to all imported transactions:
+
+```bash
+npx tsx scripts/import-ledger.ts /path/to/old.ledger --tag #personal --account Assets:Bank:HDFC
+```
+
+The `#` prefix is auto-added if omitted (`--tag personal` works too). Duplicate tags are prevented — if a transaction already has the tag from name extraction or refund detection, it won't be added again.
+
 #### Name Extraction (`--names`)
 
 If your old ledger embeds person names in account paths (e.g., `Income:Tony:Salary`, `Expenses:Priya:Shopping`), the script extracts them as tags:
