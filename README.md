@@ -38,6 +38,7 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 
 ### Review Inbox
 - Uncategorized transaction queue with pagination
+- Inline tagging — add `#tags` while categorizing, preserved through categorization
 - AI suggestion badges with confidence colors (green >= 90%, yellow >= 70%)
 - AI-suggested regex pre-filled in rule prompt
 - Keyboard navigation (j/k or arrows, Tab to cycle categories, Enter to confirm)
