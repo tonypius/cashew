@@ -7,6 +7,7 @@
 	}
 
 	let { data, color = '#9fe870' }: Props = $props();
+	let rawData = $derived([...data]);
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let chart: Chart | null = null;
 
@@ -16,9 +17,9 @@
 		const config = {
 			type: 'line' as const,
 			data: {
-				labels: data.map((_, i) => i),
+				labels: rawData.map((_, i) => i),
 				datasets: [{
-					data,
+					data: rawData,
 					borderColor: color,
 					borderWidth: 1.5,
 					pointRadius: 0,
