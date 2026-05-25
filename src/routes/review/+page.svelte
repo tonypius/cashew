@@ -6,7 +6,7 @@
 	let transactions = $state<Transaction[]>([]);
 	let accounts = $state<Account[]>([]);
 	let expenseAccounts = $derived(accounts.filter((a) => a.type === 'expense'));
-	let allAccounts = $derived(accounts.sort((a, b) => a.name.localeCompare(b.name)));
+	let allAccounts = $derived([...accounts].sort((a, b) => a.name.localeCompare(b.name)));
 	let total = $state(0);
 	let page = $state(1);
 	let loading = $state(true);
