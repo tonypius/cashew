@@ -313,9 +313,9 @@
 	});
 </script>
 
-<svelte:window onkeydown={handleKeydown} onclick={() => { if (dropdownOpen !== null) dropdownOpen = null; }} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="space-y-6">
+<div class="space-y-6" onclick={() => { dropdownOpen = null; }}>
 	<div class="flex items-center justify-between">
 		<h1 class="text-3xl font-black" style="font-feature-settings: 'calt'">Review Inbox</h1>
 		<div class="flex items-center gap-3">
@@ -481,7 +481,7 @@
 						</div>
 					</div>
 					<div class="flex items-center gap-2">
-						<div class="relative" style="min-width: 200px;">
+						<div class="relative" style="min-width: 200px;" onclick={(e) => e.stopPropagation()}>
 							<button
 								type="button"
 								onclick={() => { dropdownOpen = dropdownOpen === txn.id ? null : txn.id; dropdownSearch = ''; focusedIndex = i; }}
