@@ -6,12 +6,23 @@
 	let transactions = $state<Transaction[]>([]);
 	let accounts = $state<Account[]>([]);
 	let expenseAccounts = $derived(accounts.filter((a) => a.type === 'expense'));
+	let allAccounts = $derived(accounts.sort((a, b) => a.name.localeCompare(b.name)));
 	let total = $state(0);
 	let page = $state(1);
 	let loading = $state(true);
 	let payeeCounts = $state<Record<string, number>>({});
 	let selectedAccounts: Record<number, string> = $state({});
 	let bulkPrompt = $state<{ payee: string; account: string; count: number } | null>(null);
+
+	// Searchable dropdown state
+	let dropdownOpen = $state<number | null>(null);
+	let dropdownSearch = $state('');
+	let filteredDropdownAccounts = $derived(
+		allAccounts.filter((a) =>
+			a.name.toLowerCase().includes(dropdownSearch.toLowerCase()) ||
+			a.name.replace(/^[A-Za-z]+:/, '').toLowerCase().includes(dropdownSearch.toLowerCase())
+		)
+	);
 
 	// AI suggestions state
 	let aiSuggestions = $state<Record<string, { account: string; confidence: number; regexRule: string }>>({});
@@ -27,6 +38,10 @@
 
 	// Keyboard navigation state
 	let focusedIndex = $state(-1);
+
+	function shortName(account: string): string {
+		return account.replace(/^Expenses:/, '').replace(/^Income:/, '').replace(/^Assets:/, '').replace(/^Liabilities:/, '');
+	}
 
 	function escapeRegex(str: string): string {
 		return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').toLowerCase();
@@ -56,12 +71,12 @@
 	function getAccountIndex(txnId: number): number {
 		const selected = selectedAccounts[txnId];
 		if (!selected) return -1;
-		return expenseAccounts.findIndex((a) => a.name === selected);
+		return allAccounts.findIndex((a) => a.name === selected);
 	}
 
 	function setAccountByIndex(txnId: number, idx: number) {
-		if (idx >= 0 && idx < expenseAccounts.length) {
-			selectedAccounts[txnId] = expenseAccounts[idx].name;
+		if (idx >= 0 && idx < allAccounts.length) {
+			selectedAccounts[txnId] = allAccounts[idx].name;
 		} else {
 			selectedAccounts[txnId] = '';
 		}
@@ -236,7 +251,10 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		const tag = (e.target as HTMLElement).tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+		if (tag === 'INPUT' || tag === 'TEXTAREA') {
+			if (e.key === 'Escape' && dropdownOpen !== null) { dropdownOpen = null; }
+			return;
+		}
 
 		if (e.key === 'Escape') {
 			if (rulePrompt) { rulePrompt = null; return; }
@@ -271,9 +289,9 @@
 			if (!txn) return;
 			const current = getAccountIndex(txn.id);
 			if (e.shiftKey) {
-				setAccountByIndex(txn.id, current <= 0 ? expenseAccounts.length - 1 : current - 1);
+				setAccountByIndex(txn.id, current <= 0 ? allAccounts.length - 1 : current - 1);
 			} else {
-				setAccountByIndex(txn.id, current >= expenseAccounts.length - 1 ? 0 : current + 1);
+				setAccountByIndex(txn.id, current >= allAccounts.length - 1 ? 0 : current + 1);
 			}
 		} else if (e.key === 'Enter') {
 			if (focusedIndex < 0) return;
@@ -295,7 +313,7 @@
 	});
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onclick={() => { if (dropdownOpen !== null) dropdownOpen = null; }} />
 
 <div class="space-y-6">
 	<div class="flex items-center justify-between">
@@ -463,16 +481,60 @@
 						</div>
 					</div>
 					<div class="flex items-center gap-2">
-						<select
-							class="rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
-							bind:value={selectedAccounts[txn.id]}
-							onfocus={() => (focusedIndex = i)}
-						>
-							<option value="">Select category...</option>
-							{#each expenseAccounts as account}
-								<option value={account.name}>{account.name}</option>
-							{/each}
-						</select>
+						<div class="relative" style="min-width: 200px;">
+							<button
+								type="button"
+								onclick={() => { dropdownOpen = dropdownOpen === txn.id ? null : txn.id; dropdownSearch = ''; focusedIndex = i; }}
+								class="w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm text-left flex items-center justify-between gap-2"
+								style="background: var(--color-bg-card, white);"
+							>
+								<span class="truncate {selectedAccounts[txn.id] ? '' : 'text-[#868685]'}">
+									{selectedAccounts[txn.id] ? shortName(selectedAccounts[txn.id]) : 'Select category...'}
+								</span>
+								<svg class="w-4 h-4 text-[#868685] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+							</button>
+							{#if dropdownOpen === txn.id}
+								<div class="absolute z-50 top-full left-0 right-0 mt-1 bg-white rounded-[10px] border border-[rgba(14,15,12,0.12)] shadow-lg overflow-hidden" style="max-height: 280px;">
+									<input
+										type="text"
+										bind:value={dropdownSearch}
+										placeholder="Search accounts..."
+										class="w-full border-b border-[rgba(14,15,12,0.06)] px-3 py-2 text-sm focus:outline-none"
+										onkeydown={(e) => {
+											if (e.key === 'Escape') { dropdownOpen = null; }
+											if (e.key === 'Enter' && filteredDropdownAccounts.length > 0) {
+												selectedAccounts[txn.id] = filteredDropdownAccounts[0].name;
+												dropdownOpen = null;
+											}
+										}}
+									/>
+									<div class="overflow-y-auto" style="max-height: 230px;">
+										{#each filteredDropdownAccounts as account}
+											<button
+												type="button"
+												class="w-full text-left px-3 py-1.5 text-sm hover:bg-[rgba(159,232,112,0.15)] {selectedAccounts[txn.id] === account.name ? 'bg-[rgba(159,232,112,0.25)] font-medium' : ''}"
+												onclick={() => { selectedAccounts[txn.id] = account.name; dropdownOpen = null; }}
+											>
+												{#if account.type === 'expense'}
+													<span class="text-[#d03238] mr-1">E</span>
+												{:else if account.type === 'income'}
+													<span class="text-[#054d28] mr-1">I</span>
+												{:else if account.type === 'asset'}
+													<span class="text-[#856404] mr-1">A</span>
+												{:else}
+													<span class="text-[#454745] mr-1">L</span>
+												{/if}
+												{shortName(account.name)}
+												<span class="text-[#868685] text-xs ml-1">{account.type}</span>
+											</button>
+										{/each}
+										{#if filteredDropdownAccounts.length === 0}
+											<p class="px-3 py-2 text-sm text-[#868685]">No accounts match</p>
+										{/if}
+									</div>
+								</div>
+							{/if}
+						</div>
 						<Button
 							disabled={!selectedAccounts[txn.id]}
 							onclick={() => categorize(txn.id)}
