@@ -119,8 +119,8 @@ export function queryTransactions(
 		params.push(opts.dateTo);
 	}
 	if (opts.search) {
-		where += ' AND t.payee LIKE ?';
-		params.push(`%${opts.search}%`);
+		where += ' AND (t.payee LIKE ? OR t.id IN (SELECT transaction_id FROM postings WHERE account LIKE ?))';
+		params.push(`%${opts.search}%`, `%${opts.search}%`);
 	}
 
 	const countResult = db.prepare(`SELECT COUNT(*) as c FROM transactions t WHERE ${where}`).get(...params) as any;
