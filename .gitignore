@@ -23,11 +23,7 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
 # Data files
-data/*.ledger
-data/*.rules
-data/*.bak
-data/backups/*.bak
-data/*.json
+data/
 !.gitkeep
 .superpowers/
 .superpowers/
