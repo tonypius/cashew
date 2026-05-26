@@ -75,11 +75,12 @@
 					borderWidth: 2,
 					borderColor: '#ffffff'
 				},
-				top: yearList.length > 1 ? 20 + yearList.indexOf(year) * 200 : 20,
-				left: 50,
-				right: 30,
-				bottom: yearList.indexOf(year) === yearList.length - 1 ? 40 : undefined,
-				height: 150
+				top: yearList.length > 1 ? 30 + yearList.indexOf(year) * 200 : 30,
+				left: 60,
+				right: 40,
+				bottom: yearList.indexOf(year) === yearList.length - 1 ? 50 : undefined,
+				height: 120,
+				cellSize: ['auto', 14]
 			})),
 			series: [{
 				type: 'heatmap',
@@ -116,4 +117,4 @@
 	});
 </script>
 
-<div bind:this={container} style="width: 100%; min-height: 250px;"></div>
+<div bind:this={container} style="width: 100%; height: {years().length > 1 ? years().length * 200 + 70 : 220}px;"></div>
