@@ -2,8 +2,9 @@
 	import EChartsBase from './EChartsBase.svelte';
 	import * as echarts from 'echarts/core';
 	import { LineChart } from 'echarts/charts';
+	import { GridComponent } from 'echarts/components';
 	import { CanvasRenderer } from 'echarts/renderers';
-	echarts.use([LineChart, CanvasRenderer]);
+	echarts.use([LineChart, GridComponent, CanvasRenderer]);
 
 	interface Props {
 		data: number[];

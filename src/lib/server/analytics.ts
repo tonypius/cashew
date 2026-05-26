@@ -248,8 +248,11 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 
 	const sankey: { from: string; to: string; flow: number }[] = [];
 
+	const expenseCats = new Set(expenseCategories.map((c: any) => c.cat));
+
 	for (const src of incomeSources) {
-		sankey.push({ from: src.source, to: 'Total Income', flow: src.total });
+		const name = expenseCats.has(src.source) ? src.source + ' (income)' : src.source;
+		sankey.push({ from: name, to: 'Total Income', flow: src.total });
 	}
 
 	for (const cat of expenseCategories) {
