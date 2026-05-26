@@ -1,72 +1,31 @@
 <script lang="ts">
-	import { Chart } from 'chart.js/auto';
+	import EChartsBase from './EChartsBase.svelte';
+	import * as echarts from 'echarts/core';
+	import { LineChart } from 'echarts/charts';
+	import { CanvasRenderer } from 'echarts/renderers';
+	echarts.use([LineChart, CanvasRenderer]);
 
 	interface Props {
 		data: number[];
 		color?: string;
 	}
-
 	let { data, color = '#9fe870' }: Props = $props();
 	let rawData = $derived([...data]);
-	let canvas: HTMLCanvasElement | undefined = $state();
-	let chart: Chart | null = null;
 
-	$effect(() => {
-		if (!canvas) return;
-
-		const config = {
-			type: 'line' as const,
-			data: {
-				labels: rawData.map((_, i) => i),
-				datasets: [{
-					data: rawData,
-					borderColor: color,
-					borderWidth: 1.5,
-					pointRadius: 0,
-					tension: 0.3,
-					fill: false
-				}]
-			},
-			options: {
-				responsive: true,
-				maintainAspectRatio: false,
-				animation: { duration: 0 },
-				plugins: {
-					legend: { display: false },
-					tooltip: { enabled: false }
-				},
-				scales: {
-					x: { display: false },
-					y: { display: false }
-				}
-			}
-		};
-
-		if (chart) {
-			chart.data = config.data;
-			chart.update();
-		} else {
-			chart = new Chart(canvas, config);
-		}
+	const option = $derived({
+		animation: false,
+		grid: { left: 0, right: 0, top: 2, bottom: 2 },
+		xAxis: { show: false, type: 'category' as const, data: rawData.map((_, i) => i) },
+		yAxis: { show: false, type: 'value' as const },
+		series: [{
+			type: 'line',
+			data: rawData,
+			smooth: 0.3,
+			symbol: 'none',
+			lineStyle: { width: 1.5, color },
+			areaStyle: { color: color + '33' }
+		}]
 	});
-
-	$effect(() => {
-		return () => {
-			if (chart) {
-				chart.destroy();
-				chart = null;
-			}
-		};
-	})
 </script>
 
-<div class="sparkline-container">
-	<canvas bind:this={canvas}></canvas>
-</div>
-
-<style>
-	.sparkline-container {
-		width: 100%;
-		height: 30px;
-	}
-</style>
+<EChartsBase {option} height="30px" />
