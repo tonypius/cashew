@@ -2,7 +2,7 @@
 
 Local-first personal finance manager for Indian banking. Plain text accounting with a modern web UI.
 
-Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Chart.js + ECharts, Ollama, and Docling.
+Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, ECharts 6, Ollama, and Docling.
 
 ## Features
 
@@ -44,29 +44,24 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 - Keyboard navigation (j/k or arrows, Tab to cycle categories, Enter to confirm)
 - Bulk apply with rule preview
 
-### Dashboard
-- 4 KPI cards with sparkline trends (net worth, savings rate, monthly burn, recurring due)
-- Budget pacing with month-progress indicators and over-pace warnings
-- Net worth timeline (area chart)
-- Monthly cash flow (bar chart)
-- Spending by category (doughnut chart)
-- Vendor deep dive (search + table)
-- Anomaly alert bar — spending spikes, large transactions, new vendors
-
 ### Analytics Lab
-6-tab deep-dive analytics page with time range selector (3M/6M/1Y/3Y/5Y/FY/All):
+7-tab analytics page with time range selector (3M/6M/1Y/3Y/5Y/FY/All). The root `/` redirects to `/analytics`. Info tooltips on every widget explain what each metric shows.
 
-**Overview** — Net worth timeline, savings rate gauge, financial health score (A-D), quick stats (avg income, avg spend, emergency fund months, total transactions)
+**Summary** — 4 KPI cards with sparklines (net worth, income, burn, savings rate), budget pacing bars, financial health score gauge (A-D) with breakdown, net worth timeline area chart
 
 **Cash Flow** — Sankey diagram (income sources → expense categories → savings), monthly waterfall chart showing step-by-step income depletion
 
 **Trends** — Year-over-year seasonality overlay (spot Diwali/tax spikes), category inflation tracker with 6-month moving average, GitHub-style spending density heatmap (daily)
 
-**Categories** — Spending treemap (proportional rectangles), stacked bar chart (category composition over time)
+**Categories** — Spending treemap (proportional rectangles), doughnut chart, stacked bar chart (category composition over time)
 
 **Recurring** — Fixed vs variable spending split, upcoming bills calendar strip, full recurring transaction table with cadence detection
 
-**Projections** — Budget velocity (at-this-rate month-end projection), net worth 6-month forecast with confidence band
+**Projections** — Budget velocity (at-this-rate month-end projection), net worth 6-month forecast with variance-based confidence band
+
+**Vendors** — Searchable merchant rankings table with total spend, transaction count, and average per visit
+
+All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. Emergency fund uses liquid assets (Bank + Checking accounts only).
 
 ### Transactions
 - Full transaction list with search, filter, pagination
@@ -104,7 +99,7 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, Ch
 | Layer | Technology |
 |-------|-----------|
 | Frontend | SvelteKit 2, Svelte 5 (runes), TailwindCSS v4 |
-| Charts | Chart.js 4 + plugins (area, bar, doughnut, sankey, treemap), ECharts 6 (gauge, calendar heatmap) |
+| Charts | ECharts 6 (all chart types — area, bar, pie, sankey, treemap, gauge, heatmap, forecast) |
 | Database | better-sqlite3 (in-memory, hydrated from ledger) |
 | CSV Parsing | PapaParse |
 | AI/LLM | Ollama (local REST API, structured JSON output, qwen2.5-coder) |
@@ -119,22 +114,21 @@ cashew/
 ├── src/
 │   ├── lib/
 │   │   ├── components/
-│   │   │   ├── charts/          # AreaChart, BarChart, DoughnutChart, ChartWrapper
-│   │   │   │                    # SankeyChart, WaterfallChart, TreemapChart
-│   │   │   │                    # GaugeChart, CalendarHeatmap, YoYOverlay
-│   │   │   │                    # InflationTracker, StackedBarChart
-│   │   │   │                    # NetWorthForecast, SparkLine
+	│   │   │   ├── charts/          # EChartsBase, NetWorthArea, CashFlowBar, CategoryPie
+	│   │   │   │                    # SparkLine, SankeyFlow, SpendTreemap, WaterfallBar
+	│   │   │   │                    # CategoryStackedBar, YoYLines, InflationLine
+	│   │   │   │                    # ForecastArea, GaugeChart, CalendarHeatmap
 │   │   │   ├── dropzone/        # File upload dropzone
 │   │   │   └── ui/              # Button, Card, Badge, AlertBar, BillsStrip
 │   │   │                        # BudgetVelocity, TimeRangeSelect
 │   │   ├── server/
-│   │   │   ├── analytics.ts     # Phase 4 analytics queries (5 tab data functions)
+	│   │   │   ├── analytics.ts     # Analytics queries (7 tab data functions, tag exclusion, health score)
 │   │   │   ├── app-state.ts     # Singleton: db instance, rules cache
 │   │   │   ├── anomalies.ts     # Spending anomaly detection
 │   │   │   ├── backup.ts        # File backup before writes
 │   │   │   ├── budgets.ts       # Budget CRUD (data/budgets.json)
 │   │   │   ├── categories.ts    # Category CRUD (data/categories.json)
-│   │   │   ├── db.ts            # SQLite queries, dashboard aggregation
+	│   │   │   ├── db.ts            # SQLite queries, transaction management
 │   │   │   ├── duplicate.ts     # SHA-256 hash-based duplicate detection
 │   │   │   ├── import.ts        # CSV parsing with bank profiles
 │   │   │   ├── ledger.ts        # Parse/format/write .ledger files
@@ -144,8 +138,8 @@ cashew/
 │   │   ├── constants.ts         # Bank profiles, default accounts
 │   │   └── types.ts             # TypeScript interfaces
 │   └── routes/
-│       ├── +page.svelte         # Enhanced dashboard (KPI cards, budget pacing)
-│       ├── analytics/           # Analytics Lab (6-tab deep dive)
+	│       ├── +page.svelte         # Redirects to /analytics
+	│       ├── analytics/           # Analytics Lab (7 tabs: Summary, Cash Flow, Trends, Categories, Recurring, Projections, Vendors)
 │       ├── +layout.svelte       # Nav layout + dark mode
 │       ├── import/              # CSV import (3-step wizard)
 │       │   └── pdf/             # PDF extraction endpoint
@@ -157,11 +151,10 @@ cashew/
 │       ├── manual/              # Manual transaction entry
 │       └── api/
 │           ├── accounts/        # GET accounts
-│           ├── analytics/       # GET overview, cashflow, trends, categories, projections
+	│           ├── analytics/       # GET summary, overview, cashflow, trends, categories, projections, vendors
 │           ├── anomalies/       # GET spending anomalies
 │           ├── categories/      # CRUD categories
 │           ├── budgets/         # CRUD budgets
-│           ├── dashboard/       # GET dashboard data
 │           ├── recurring/       # GET recurring transactions
 │           ├── settings/        # GET/PUT app settings
 │           ├── tags/            # GET/PUT tags
@@ -335,7 +328,8 @@ Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius
 | Phase 1 | MVP | Complete | SvelteKit app, ledger parser, SQLite, CSV import, dashboard skeleton |
 | Phase 2 | Core Features | Complete | Bank profiles, duplicate detection, regex rules, review inbox, dashboard charts, budgets |
 | Phase 3 | AI & Polish | Complete | Ollama v2 (deterministic), AI feedback loop, recurring detection, anomaly detection, dark mode, mobile responsive, tags |
-| Phase 4 | Analytics | Complete | Enhanced home dashboard (KPI sparklines, budget pacing, alerts), Analytics Lab with 6 tabs (Overview, Cash Flow, Trends, Categories, Recurring, Projections), Sankey/waterfall/heatmap/treemap/gauge charts, financial year support, net worth forecasting |
+| Phase 4 | Analytics | Complete | Dashboard KPI cards, Analytics Lab with 6 tabs, Chart.js charts, financial year support, net worth forecasting |
+| Phase 5 | Analytics Revamp | Complete | Merged dashboard into 7-tab analytics, migrated Chart.js → ECharts, fixed net worth/emergency fund/savings rate calculations, added #refund/#reimbursement exclusion across all metrics, info tooltips on every widget, vendors tab |
 
 ## License
 

@@ -5,7 +5,6 @@
 	let { children } = $props();
 
 	const navItems = [
-		{ href: '/', label: 'Dashboard' },
 		{ href: '/analytics', label: 'Analytics' },
 		{ href: '/import', label: 'Import' },
 		{ href: '/transactions', label: 'Transactions' },
