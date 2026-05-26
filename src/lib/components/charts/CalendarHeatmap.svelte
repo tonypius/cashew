@@ -49,39 +49,37 @@
 				left: 'center',
 				bottom: 0,
 				text: ['More', 'Less'],
+				textStyle: { color: '#868685', fontSize: 11 },
 				inRange: {
 					color: ['#1a1b18', '#0e4429', '#006d32', '#26a641', '#39d353']
-				},
-				textStyle: {
-					color: 'var(--color-text-muted, #868685)'
 				}
 			},
-			calendar: yearList.map((year, _i) => ({
+			calendar: yearList.map((year) => ({
 				range: year,
 				orient: 'horizontal' as const,
 				monthLabel: {
 					nameMap: 'EN',
-					color: 'var(--color-text-muted, #868685)',
+					color: '#868685',
 					fontSize: 11
 				},
 				dayLabel: {
 					nameMap: 'EN',
-					color: 'var(--color-text-muted, #868685)',
+					color: '#868685',
 					fontSize: 10
 				},
-				yearLabel: { show: true, color: 'var(--color-text, #e8e8e6)', fontSize: 14 },
+				yearLabel: { show: true, color: '#0e0f0c', fontSize: 14 },
 				splitLine: {
 					lineStyle: { color: 'rgba(14,15,12,0.12)' }
 				},
 				itemStyle: {
 					borderWidth: 2,
-					borderColor: 'var(--color-bg, #1e1f1c)'
+					borderColor: '#ffffff'
 				},
-				top: yearList.length > 1 ? 20 + yearList.indexOf(year) * 180 : 20,
+				top: yearList.length > 1 ? 20 + yearList.indexOf(year) * 200 : 20,
 				left: 50,
 				right: 30,
 				bottom: yearList.indexOf(year) === yearList.length - 1 ? 40 : undefined,
-				height: 140
+				height: 150
 			})),
 			series: [{
 				type: 'heatmap',
@@ -97,7 +95,7 @@
 		if (!chart) {
 			chart = echarts.init(container);
 		}
-		chart.setOption(option());
+		chart.setOption(option(), true);
 
 		const onResize = () => chart?.resize();
 		window.addEventListener('resize', onResize);
@@ -113,9 +111,9 @@
 
 	$effect(() => {
 		if (chart) {
-			chart.setOption(option());
+			chart.setOption(option(), true);
 		}
 	});
 </script>
 
-<div bind:this={container} style="width: 100%; min-height: 200px;"></div>
+<div bind:this={container} style="width: 100%; min-height: 250px;"></div>

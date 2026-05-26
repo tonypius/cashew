@@ -21,14 +21,32 @@
 	const option = $derived(rawData.length === 0 ? {} : (() => {
 		const categories = [...new Set(rawData.map(d => d.category))];
 		const months = [...new Set(rawData.map(d => d.month))].sort();
+		// Only show top 6 categories by total amount to avoid clutter
+		const catTotals = categories.map(c => ({
+			cat: c,
+			total: rawData.filter(d => d.category === c).reduce((s, d) => s + d.amount, 0)
+		})).sort((a, b) => b.total - a.total).slice(0, 6);
+		const topCats = catTotals.map(c => c.cat);
 		return {
-			tooltip: { trigger: 'axis' as const },
-			legend: { top: 0, textStyle: { fontSize: 11, color: '#868685' } },
-			grid: { left: 50, right: 16, top: 30, bottom: 30 },
-			xAxis: { type: 'category' as const, data: months, axisLabel: { fontSize: 11, color: '#868685' } },
-			yAxis: { type: 'value' as const, axisLabel: { fontSize: 11, color: '#868685' } },
-			series: categories.map((cat, i) => ({
-				name: cat.split(':').pop() || cat,
+			tooltip: { trigger: 'axis' as const, confine: true },
+			legend: {
+				type: 'scroll' as const,
+				top: 0,
+				textStyle: { fontSize: 11, color: '#868685' },
+				pageTextStyle: { fontSize: 11, color: '#868685' }
+			},
+			grid: { left: 50, right: 16, top: 40, bottom: 30 },
+			xAxis: {
+				type: 'category' as const,
+				data: months,
+				axisLabel: { fontSize: 11, color: '#868685', rotate: months.length > 12 ? 30 : 0 }
+			},
+			yAxis: {
+				type: 'value' as const,
+				axisLabel: { fontSize: 11, color: '#868685', formatter: (v: number) => fmt(v) }
+			},
+			series: topCats.map((cat, i) => ({
+				name: cat.split(':').pop() || cat.split(':').slice(-2).join('/'),
 				type: 'line',
 				data: months.map(m => {
 					const entry = rawData.find(d => d.category === cat && d.month === m);
@@ -36,7 +54,7 @@
 				}),
 				smooth: true,
 				symbol: 'none',
-				lineStyle: { color: COLORS[i % COLORS.length], type: 'dashed' as const },
+				lineStyle: { color: COLORS[i % COLORS.length], type: 'dashed' as const, width: 2 },
 				itemStyle: { color: COLORS[i % COLORS.length] }
 			}))
 		};
