@@ -14,7 +14,7 @@
 
 	function fmt(paisa: number): string {
 		const abs = Math.abs(paisa);
-		if (abs >= 1000000) return (paisa < 0 ? '-' : '') + '₹' + (abs / 1000000).toFixed(1) + 'L';
+		if (abs >= 10000000) return (paisa < 0 ? '-' : '') + '₹' + (abs / 10000000).toFixed(1) + 'L';
 		return '₹' + (abs / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 	}
 
