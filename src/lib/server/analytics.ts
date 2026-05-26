@@ -1,5 +1,11 @@
 import Database from 'better-sqlite3';
 
+// SQL fragment to exclude refund and reimbursement tagged transactions
+const EXCLUDE_TAGGED = `
+AND NOT EXISTS (SELECT 1 FROM transactions t2 WHERE t2.id = t.id AND t2.metadata LIKE '%#refund%')
+AND NOT EXISTS (SELECT 1 FROM transactions t2 WHERE t2.id = t.id AND t2.metadata LIKE '%#reimbursement%')
+`;
+
 // --- Types ---
 
 export type DateRange = '3M' | '6M' | '1Y' | '3Y' | '5Y' | 'fy' | 'all';
@@ -32,6 +38,14 @@ export interface ProjectionsData {
 	netWorthForecast: { month: string; actual: number | null; forecast: number | null; upper: number | null; lower: number | null }[];
 }
 
+export interface VendorsData {
+	vendors: { payee: string; total: number; count: number }[];
+}
+
+export interface SummaryData extends OverviewData {
+	budgetPacing: { category: string; budget: number; spent: number }[];
+}
+
 // --- Helper: Convert range string to start date ---
 
 function dateFromRange(range: DateRange, fy?: number): string | null {
@@ -42,9 +56,7 @@ function dateFromRange(range: DateRange, fy?: number): string | null {
 	if (range === 'all') return null;
 
 	if (range === 'fy') {
-		// Indian FY: April 1 to March 31
-		// If fy param given, use that; otherwise determine current FY
-		const targetFy = fy ?? (m >= 3 ? y : y - 1); // April (3) starts new FY
+		const targetFy = fy ?? (m >= 3 ? y : y - 1);
 		return `${targetFy}-04-01`;
 	}
 
@@ -66,11 +78,12 @@ export function getOverviewData(db: Database.Database, range: DateRange, fy?: nu
 	const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
 	const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
 
-	// Quick stats (current month)
+	// Quick stats (current month, excluding refunds/reimbursements)
 	const monthIncome = (db.prepare(`
 		SELECT COALESCE(SUM(ABS(p.amount)), 0) as total FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Income:%' AND t.date >= ? AND t.date <= ?
+		${EXCLUDE_TAGGED}
 	`).get(monthStart, monthEnd) as any).total;
 
 	const monthExpenses = (db.prepare(`
@@ -78,8 +91,10 @@ export function getOverviewData(db: Database.Database, range: DateRange, fy?: nu
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
 		AND t.date >= ? AND t.date <= ?
+		${EXCLUDE_TAGGED}
 	`).get(monthStart, monthEnd) as any).total;
 
+	// Net worth: all transactions including refunds/reimbursements (they're real cash)
 	const totalAssets = (db.prepare(`
 		SELECT COALESCE(SUM(p.amount), 0) as total FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
@@ -98,7 +113,7 @@ export function getOverviewData(db: Database.Database, range: DateRange, fy?: nu
 
 	const quickStats = { netWorth, monthIncome, monthExpenses, monthSavings, savingsRate, totalAssets, totalLiabilities };
 
-	// Net worth timeline (cumulative)
+	// Net worth timeline — include all transactions (refunds/reimbursements are real cash)
 	const nwRows = db.prepare(`
 		SELECT strftime('%Y-%m', t.date) as month,
 		       SUM(CASE WHEN p.account LIKE 'Assets:%' THEN p.amount ELSE 0 END) -
@@ -116,7 +131,7 @@ export function getOverviewData(db: Database.Database, range: DateRange, fy?: nu
 		return { date: row.month, value: cumulative };
 	});
 
-	// Savings rate history
+	// Savings rate history — exclude refunds/reimbursements from both income and expenses
 	const cfRows = db.prepare(`
 		SELECT strftime('%Y-%m', t.date) as month,
 		       SUM(CASE WHEN p.account LIKE 'Income:%' THEN ABS(p.amount) ELSE 0 END) as income,
@@ -124,6 +139,7 @@ export function getOverviewData(db: Database.Database, range: DateRange, fy?: nu
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE 1=1 ${dateFilter}
+		${EXCLUDE_TAGGED}
 		GROUP BY strftime('%Y-%m', t.date)
 		ORDER BY month ASC
 	`).all() as any[];
@@ -138,18 +154,26 @@ export function getOverviewData(db: Database.Database, range: DateRange, fy?: nu
 		? savingsRateHistory.reduce((s, r) => s + r.rate, 0) / savingsRateHistory.length
 		: 0;
 
-	// Emergency fund: how many months of expenses can current assets cover
+	// Emergency fund: liquid assets only (not total assets)
+	const liquidAccounts = ['Assets:Bank:%', 'Assets:Checking:%'];
+	const liquidFilter = liquidAccounts.map(a => `p.account LIKE '${a}'`).join(' OR ');
+	const liquidAssets = (db.prepare(`
+		SELECT COALESCE(SUM(p.amount), 0) as total FROM postings p
+		JOIN transactions t ON t.id = p.transaction_id
+		WHERE ${liquidFilter}
+	`).get() as any).total;
+
 	const monthlyExpAvg = cfRows.length > 0
 		? cfRows.reduce((s, r) => s + r.expenses, 0) / cfRows.length
 		: 0;
-	const emergencyMonths = monthlyExpAvg > 0 ? totalAssets / monthlyExpAvg : 0;
+	const emergencyMonths = monthlyExpAvg > 0 ? liquidAssets / monthlyExpAvg : 0;
 
-	// Budget adherence: simple proxy — how many months had savings rate > 0
+	// Budget adherence
 	const positiveMonths = savingsRateHistory.filter((r) => r.rate > 0).length;
 	const totalMonths = savingsRateHistory.length || 1;
 	const budgetAdherenceRatio = positiveMonths / totalMonths;
 
-	// Debt trend: if liabilities decreased over the period, score higher
+	// Debt trend
 	const liabilityStart = nwRows.length > 0
 		? (db.prepare(`
 			SELECT COALESCE(SUM(ABS(p.amount)), 0) as total FROM postings p
@@ -190,18 +214,19 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 	const startDate = dateFromRange(range, fy);
 	const dateFilter = startDate ? ` AND t.date >= '${startDate}'` : '';
 
-	// Income sources
+	// Income sources — exclude reimbursements
 	const incomeSources = db.prepare(`
 		SELECT REPLACE(SUBSTR(p.account, 8), ':', ' ') as source,
 		       SUM(ABS(p.amount)) as total
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Income:%' ${dateFilter}
+		${EXCLUDE_TAGGED}
 		GROUP BY p.account
 		ORDER BY total DESC
 	`).all() as any[];
 
-	// Expense categories (top-level group)
+	// Expense categories — exclude refunds/reimbursements
 	const expenseCategories = db.prepare(`
 		SELECT CASE
 			WHEN INSTR(SUBSTR(p.account, 10), ':') > 0
@@ -212,6 +237,7 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized' ${dateFilter}
+		${EXCLUDE_TAGGED}
 		GROUP BY cat
 		ORDER BY total DESC
 	`).all() as any[];
@@ -220,7 +246,6 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 	const totalExpenses = expenseCategories.reduce((s: number, r: any) => s + r.total, 0);
 	const totalSavings = Math.max(0, totalIncome - totalExpenses);
 
-	// Build sankey: Income sources → Total Income → Expense categories + Savings
 	const sankey: { from: string; to: string; flow: number }[] = [];
 
 	for (const src of incomeSources) {
@@ -246,6 +271,7 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 		WHERE p.account LIKE 'Income:%' AND t.date >= ? AND t.date <= ?
 	`).get(monthStart, monthEnd) as any).total;
 
+	// Top expenses — exclude refunds/reimbursements
 	const topExpenses = db.prepare(`
 		SELECT REPLACE(SUBSTR(p.account, 10), ':', ' ') as cat,
 		       SUM(p.amount) as total
@@ -253,6 +279,7 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
 		AND t.date >= ? AND t.date <= ?
+		${EXCLUDE_TAGGED}
 		GROUP BY p.account
 		ORDER BY total DESC
 		LIMIT 5
@@ -273,7 +300,7 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 // --- 3. Trends Data ---
 
 export function getTrendsData(db: Database.Database, range: DateRange, fy?: number): TrendsData {
-	// YoY: all years, all months — no date filter
+	// YoY: exclude refunds/reimbursements from expenses
 	const yoyRows = db.prepare(`
 		SELECT CAST(strftime('%Y', t.date) AS INTEGER) as year,
 		       CAST(strftime('%m', t.date) AS INTEGER) as month,
@@ -281,6 +308,8 @@ export function getTrendsData(db: Database.Database, range: DateRange, fy?: numb
 		       SUM(CASE WHEN p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized' THEN p.amount ELSE 0 END) as expenses
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
+		WHERE 1=1
+		${EXCLUDE_TAGGED}
 		GROUP BY year, month
 		ORDER BY year, month
 	`).all() as any[];
@@ -292,7 +321,7 @@ export function getTrendsData(db: Database.Database, range: DateRange, fy?: numb
 		expenses: r.expenses
 	}));
 
-	// Inflation: monthly spend per expense category with 6-month moving average
+	// Inflation — exclude refunds/reimbursements
 	const startDate = dateFromRange(range, fy);
 	const dateFilter = startDate ? ` AND t.date >= '${startDate}'` : '';
 
@@ -303,11 +332,11 @@ export function getTrendsData(db: Database.Database, range: DateRange, fy?: numb
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized' ${dateFilter}
+		${EXCLUDE_TAGGED}
 		GROUP BY p.account, month
 		ORDER BY p.account, month
 	`).all() as any[];
 
-	// Compute 6-month moving average per category
 	const catMonthMap = new Map<string, { month: string; amount: number }[]>();
 	for (const row of inflationRows) {
 		if (!catMonthMap.has(row.category)) catMonthMap.set(row.category, []);
@@ -317,7 +346,6 @@ export function getTrendsData(db: Database.Database, range: DateRange, fy?: numb
 	const inflation: TrendsData['inflation'] = [];
 	for (const [category, entries] of catMonthMap) {
 		for (let i = 0; i < entries.length; i++) {
-			// Look back up to 6 months (including current)
 			const window = entries.slice(Math.max(0, i - 5), i + 1);
 			const movingAvg = window.length >= 3
 				? window.reduce((s, e) => s + e.amount, 0) / window.length
@@ -331,12 +359,13 @@ export function getTrendsData(db: Database.Database, range: DateRange, fy?: numb
 		}
 	}
 
-	// Heatmap: daily total expenses, all time
+	// Heatmap — exclude refunds/reimbursements
 	const heatmapRows = db.prepare(`
 		SELECT t.date, SUM(p.amount) as amount
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%'
+		${EXCLUDE_TAGGED}
 		GROUP BY t.date
 		ORDER BY t.date
 	`).all() as any[];
@@ -352,25 +381,25 @@ export function getCategoriesData(db: Database.Database, range: DateRange, fy?: 
 	const startDate = dateFromRange(range, fy);
 	const dateFilter = startDate ? ` AND t.date >= '${startDate}'` : '';
 
-	// Treemap: expense categories with parent extraction
+	// Treemap — exclude refunds/reimbursements
 	const catRows = db.prepare(`
 		SELECT p.account, SUM(p.amount) as amount
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized' ${dateFilter}
+		${EXCLUDE_TAGGED}
 		GROUP BY p.account
 		ORDER BY amount DESC
 	`).all() as any[];
 
 	const treemap: CategoriesData['treemap'] = catRows.map((row) => {
 		const parts = row.account.split(':');
-		// parts[0] = 'Expenses', parts[1] = parent group, parts[2] = specific category
 		const category = parts.length >= 3 ? parts[parts.length - 1] : parts[1] || parts[0];
 		const parent = parts.length >= 3 ? parts.slice(1, -1).join(':') : parts[0];
 		return { category, parent, amount: row.amount };
 	});
 
-	// Stacked bar: monthly breakdown by top-level expense group
+	// Stacked bar — exclude refunds/reimbursements
 	const barRows = db.prepare(`
 		SELECT strftime('%Y-%m', t.date) as month,
 		       CASE
@@ -382,6 +411,7 @@ export function getCategoriesData(db: Database.Database, range: DateRange, fy?: 
 		FROM postings p
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized' ${dateFilter}
+		${EXCLUDE_TAGGED}
 		GROUP BY month, cat
 		ORDER BY month, cat
 	`).all() as any[];
@@ -411,7 +441,7 @@ export function getProjectionsData(db: Database.Database): ProjectionsData {
 	const daysElapsed = now.getDate();
 	const daysRemaining = Math.max(1, daysInMonth - daysElapsed);
 
-	// Budget velocity: current month spend per category
+	// Budget velocity — exclude refunds/reimbursements from spent
 	const velocityRows = db.prepare(`
 		SELECT p.account as category,
 		       SUM(p.amount) as spent
@@ -419,6 +449,7 @@ export function getProjectionsData(db: Database.Database): ProjectionsData {
 		JOIN transactions t ON t.id = p.transaction_id
 		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
 		AND t.date >= ? AND t.date <= ?
+		${EXCLUDE_TAGGED}
 		GROUP BY p.account
 		ORDER BY spent DESC
 	`).all(monthStart, monthEnd) as any[];
@@ -429,24 +460,7 @@ export function getProjectionsData(db: Database.Database): ProjectionsData {
 		return { category: row.category, spent: row.spent, projected, dailyAvg };
 	});
 
-	// Net worth forecast: linear regression on last 6 monthly points, project 6 forward
-	const nwRows = db.prepare(`
-		SELECT strftime('%Y-%m', t.date) as month,
-		       SUM(CASE WHEN p.account LIKE 'Assets:%' THEN p.amount ELSE 0 END) -
-		       SUM(CASE WHEN p.account LIKE 'Liabilities:%' THEN ABS(p.amount) ELSE 0 END) as delta
-		FROM postings p
-		JOIN transactions t ON t.id = p.transaction_id
-		GROUP BY strftime('%Y-%m', t.date)
-		ORDER BY month DESC
-		LIMIT 6
-	`).all() as any[];
-
-	// Reverse to chronological order
-	nwRows.reverse();
-
-	let cumulative = 0;
-	const monthlyPoints: { month: string; value: number }[] = [];
-	// We need cumulative from the beginning to get actual net worth at each point
+	// Net worth forecast — include ALL transactions (refunds/reimbursements affect net worth)
 	const allNwRows = db.prepare(`
 		SELECT strftime('%Y-%m', t.date) as month,
 		       SUM(CASE WHEN p.account LIKE 'Assets:%' THEN p.amount ELSE 0 END) -
@@ -480,15 +494,19 @@ export function getProjectionsData(db: Database.Database): ProjectionsData {
 	const slope = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : 0;
 	const intercept = (sumY - slope * sumX) / n;
 
-	// Build forecast: show actuals + 6 months forecast
+	// Variance-based confidence band
+	const residuals = last6.map((p, i) => p.value - (slope * i + intercept));
+	const variance = residuals.length > 2
+		? residuals.reduce((s, r) => s + r * r, 0) / (residuals.length - 2)
+		: 0;
+	const stdDev = Math.sqrt(variance);
+
 	const netWorthForecast: ProjectionsData['netWorthForecast'] = [];
 
-	// Show all actual points
 	for (const point of allCumulative) {
 		netWorthForecast.push({ month: point.month, actual: point.value, forecast: null, upper: null, lower: null });
 	}
 
-	// Project 6 months forward
 	if (last6.length > 0) {
 		const lastMonth = last6[last6.length - 1].month;
 		const [lastY, lastM] = lastMonth.split('-').map(Number);
@@ -503,7 +521,7 @@ export function getProjectionsData(db: Database.Database): ProjectionsData {
 			const monthStr = `${projectedYear}-${String(projectedMonth).padStart(2, '0')}`;
 			const x = n - 1 + i;
 			const forecast = Math.round(slope * x + intercept);
-			const band = Math.round(Math.abs(forecast) * 0.1);
+			const band = Math.round(stdDev * 1.96);
 
 			netWorthForecast.push({
 				month: monthStr,
@@ -516,4 +534,62 @@ export function getProjectionsData(db: Database.Database): ProjectionsData {
 	}
 
 	return { budgetVelocity, netWorthForecast };
+}
+
+// --- 6. Vendors Data ---
+
+export function getVendorsData(db: Database.Database, range: DateRange, fy?: number): VendorsData {
+	const startDate = dateFromRange(range, fy);
+	const dateFilter = startDate ? ` AND t.date >= '${startDate}'` : '';
+
+	const vendorRows = db.prepare(`
+		SELECT t.payee as payee,
+		       SUM(p.amount) as total,
+		       COUNT(*) as count
+		FROM postings p
+		JOIN transactions t ON t.id = p.transaction_id
+		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
+		${dateFilter}
+		${EXCLUDE_TAGGED}
+		GROUP BY t.payee
+		ORDER BY total DESC
+	`).all() as { payee: string; total: number; count: number }[];
+
+	return { vendors: vendorRows };
+}
+
+// --- 7. Summary Data (Overview + Budget Pacing) ---
+
+export function getSummaryData(db: Database.Database, range: DateRange, fy?: number, budgets?: { category: string; monthlyLimit: number }[]): SummaryData {
+	const overview = getOverviewData(db, range, fy);
+
+	let budgetPacing: { category: string; budget: number; spent: number }[] = [];
+	if (budgets && budgets.length > 0) {
+		const now = new Date();
+		const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+		const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+
+		const rows = db.prepare(`
+			SELECT p.account, SUM(p.amount) as spent
+			FROM postings p
+			JOIN transactions t ON t.id = p.transaction_id
+			WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
+			AND t.date >= ? AND t.date <= ?
+			${EXCLUDE_TAGGED}
+			GROUP BY p.account
+		`).all(monthStart, monthEnd) as any[];
+
+		const spendMap = new Map(rows.map((r) => [r.account, r.spent]));
+
+		budgetPacing = budgets
+			.filter((b) => b.monthlyLimit > 0)
+			.map((b) => ({
+				category: b.category,
+				budget: b.monthlyLimit,
+				spent: spendMap.get(b.category) || 0
+			}))
+			.sort((a, b) => (b.spent / b.budget) - (a.spent / a.budget));
+	}
+
+	return { ...overview, budgetPacing };
 }

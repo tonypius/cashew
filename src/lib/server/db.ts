@@ -391,6 +391,8 @@ export function getDashboardData(db: Database.Database, months: number): Dashboa
 			JOIN transactions t ON t.id = p.transaction_id
 			WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
 			AND t.date >= ? AND t.date <= ?
+			AND NOT EXISTS (SELECT 1 FROM transactions t2 WHERE t2.id = t.id AND t2.metadata LIKE '%#refund%')
+			AND NOT EXISTS (SELECT 1 FROM transactions t2 WHERE t2.id = t.id AND t2.metadata LIKE '%#reimbursement%')
 			GROUP BY p.account
 		`).all(monthStart, monthEnd) as any[];
 
