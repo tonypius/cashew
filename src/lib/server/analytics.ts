@@ -263,41 +263,56 @@ export function getCashFlowData(db: Database.Database, range: DateRange, fy?: nu
 		sankey.push({ from: 'Total Income', to: 'Savings', flow: totalSavings });
 	}
 
-	// Waterfall: current month breakdown
-	const now = new Date();
-	const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-	const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
 
-	const monthIncomeTotal = (db.prepare(`
-		SELECT COALESCE(SUM(ABS(p.amount)), 0) as total FROM postings p
-		JOIN transactions t ON t.id = p.transaction_id
-		WHERE p.account LIKE 'Income:%' AND t.date >= ? AND t.date <= ?
-	`).get(monthStart, monthEnd) as any).total;
+		// Waterfall: average monthly breakdown across selected range
+		const waterfall: CashFlowData['waterfall'] = [];
 
-	// Top expenses — exclude refunds/reimbursements
-	const topExpenses = db.prepare(`
-		SELECT REPLACE(SUBSTR(p.account, 10), ':', ' ') as cat,
-		       SUM(p.amount) as total
-		FROM postings p
-		JOIN transactions t ON t.id = p.transaction_id
-		WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
-		AND t.date >= ? AND t.date <= ?
-		${EXCLUDE_TAGGED}
-		GROUP BY p.account
-		ORDER BY total DESC
-		LIMIT 5
-	`).all(monthStart, monthEnd) as any[];
+		const monthCount = db.prepare(`
+			SELECT COUNT(DISTINCT SUBSTR(t.date, 1, 7)) as cnt
+			FROM transactions t
+			JOIN postings p ON p.transaction_id = t.id
+			WHERE (p.account LIKE 'Income:%' OR p.account LIKE 'Expenses:%')
+			${dateFilter}
+		`).get() as any;
 
-	const topTotal = topExpenses.reduce((s: number, r: any) => s + r.total, 0);
-	const netSavings = monthIncomeTotal - topTotal;
+		if (monthCount && monthCount.cnt > 0) {
+			const mc = monthCount.cnt;
 
-	const waterfall: CashFlowData['waterfall'] = [
-		{ label: 'Income', value: monthIncomeTotal, type: 'income' },
-		...topExpenses.map((r: any) => ({ label: r.cat, value: -r.total, type: 'expense' as const })),
-		{ label: 'Net Savings', value: netSavings, type: 'net' }
-	];
+			const avgIncome = (db.prepare(`
+				SELECT COALESCE(SUM(ABS(p.amount)), 0) as total FROM postings p
+				JOIN transactions t ON t.id = p.transaction_id
+				WHERE p.account LIKE 'Income:%' ${dateFilter}
+			`).get() as any).total;
 
-	return { sankey, waterfall };
+			const avgExpenses = db.prepare(`
+				SELECT REPLACE(SUBSTR(p.account, 10), ':', ' ') as cat,
+				       SUM(p.amount) as total
+				FROM postings p
+				JOIN transactions t ON t.id = p.transaction_id
+				WHERE p.account LIKE 'Expenses:%' AND p.account != 'Expenses:Uncategorized'
+				${dateFilter}
+				${EXCLUDE_TAGGED}
+				GROUP BY p.account
+				ORDER BY total DESC
+				LIMIT 5
+			`).all() as any[];
+
+			const monthIncome = Math.round(avgIncome / mc);
+			const monthTopExpenses = avgExpenses.map((r: any) => ({
+				...r,
+				total: Math.round(r.total / mc)
+			}));
+			const topTotal = monthTopExpenses.reduce((s: number, r: any) => s + r.total, 0);
+			const netSavings = monthIncome - topTotal;
+
+			waterfall.push(
+				{ label: 'Avg Income', value: monthIncome, type: 'income' },
+				...monthTopExpenses.map((r: any) => ({ label: r.cat, value: -r.total, type: 'expense' as const })),
+				{ label: 'Net Savings', value: netSavings, type: 'net' }
+			);
+		}
+
+		return { sankey, waterfall };
 }
 
 // --- 3. Trends Data ---
