@@ -438,10 +438,9 @@
 			{/if}
 		</Card>
 	{:else if activeTab === 'categories'}
-		<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-			<Card>
-				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-					<h3 class="font-semibold" style="color: var(--color-text);">Spending Treemap</h3>
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Spending Treemap</h3>
 					<InfoTooltip text="Proportional spending by category. Larger = more spent. Refunds excluded." />
 				</div>
 				{#if data?.treemap?.length > 0}
@@ -461,7 +460,6 @@
 					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 				{/if}
 			</Card>
-		</div>
 		<Card>
 			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
 				<h3 class="font-semibold" style="color: var(--color-text);">Category Composition Over Time</h3>
