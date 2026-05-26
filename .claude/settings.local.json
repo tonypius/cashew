@@ -59,7 +59,12 @@
       "Bash(curl -s http://localhost:5174/api/analytics/categories)",
       "Bash(sqlite3 data/journal.db \"SELECT MIN\\(date\\), MAX\\(date\\), COUNT\\(*\\) FROM transactions;\")",
       "Bash(sqlite3 data/*.db \"SELECT MIN\\(date\\), MAX\\(date\\), COUNT\\(*\\) FROM transactions;\")",
-      "Bash(curl -s http://localhost:5173/api/analytics/overview?range=6M)"
+      "Bash(curl -s http://localhost:5173/api/analytics/overview?range=6M)",
+      "Bash(npx tsx *)",
+      "Bash(curl -s http://localhost:5174/api/dashboard?months=0)",
+      "Bash(node *)",
+      "Bash(cat)",
+      "Bash(python3 /tmp/fix_analytics.py)"
     ]
   }
 }
