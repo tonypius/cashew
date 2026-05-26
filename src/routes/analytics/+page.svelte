@@ -2,34 +2,41 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import BillsStrip from '$lib/components/ui/BillsStrip.svelte';
 	import TimeRangeSelect from '$lib/components/ui/TimeRangeSelect.svelte';
-	import AreaChart from '$lib/components/charts/AreaChart.svelte';
 	import GaugeChart from '$lib/components/charts/GaugeChart.svelte';
-	import SankeyChart from '$lib/components/charts/SankeyChart.svelte';
-	import WaterfallChart from '$lib/components/charts/WaterfallChart.svelte';
 	import CalendarHeatmap from '$lib/components/charts/CalendarHeatmap.svelte';
-	import YoYOverlay from '$lib/components/charts/YoYOverlay.svelte';
-	import InflationTracker from '$lib/components/charts/InflationTracker.svelte';
-	import TreemapChart from '$lib/components/charts/TreemapChart.svelte';
-	import StackedBarChart from '$lib/components/charts/StackedBarChart.svelte';
 	import BudgetVelocity from '$lib/components/ui/BudgetVelocity.svelte';
-	import NetWorthForecast from '$lib/components/charts/NetWorthForecast.svelte';
+	import NetWorthArea from '$lib/components/charts/NetWorthArea.svelte';
+	import CashFlowBar from '$lib/components/charts/CashFlowBar.svelte';
+	import CategoryPie from '$lib/components/charts/CategoryPie.svelte';
+	import SparkLine from '$lib/components/charts/SparkLine.svelte';
+	import SankeyFlow from '$lib/components/charts/SankeyFlow.svelte';
+	import SpendTreemap from '$lib/components/charts/SpendTreemap.svelte';
+	import WaterfallBar from '$lib/components/charts/WaterfallBar.svelte';
+	import CategoryStackedBar from '$lib/components/charts/CategoryStackedBar.svelte';
+	import YoYLines from '$lib/components/charts/YoYLines.svelte';
+	import InflationLine from '$lib/components/charts/InflationLine.svelte';
+	import ForecastArea from '$lib/components/charts/ForecastArea.svelte';
+	import InfoTooltip from '$lib/components/ui/InfoTooltip.svelte';
 
 	const tabs = [
-		{ id: 'overview', label: 'Overview' },
+		{ id: 'summary', label: 'Summary' },
 		{ id: 'cashflow', label: 'Cash Flow' },
 		{ id: 'trends', label: 'Trends' },
 		{ id: 'categories', label: 'Categories' },
 		{ id: 'recurring', label: 'Recurring' },
-		{ id: 'projections', label: 'Projections' }
+		{ id: 'projections', label: 'Projections' },
+		{ id: 'vendors', label: 'Vendors' }
 	] as const;
 
 	type TabId = (typeof tabs)[number]['id'];
 
-	let activeTab = $state<TabId>('overview');
+	let activeTab = $state<TabId>('summary');
 	let range = $state('1Y');
 	let data = $state<any>(null);
+	let vendorData = $state<any>(null);
 	let recurringList = $state<any[]>([]);
 	let loading = $state(true);
+	let vendorSearch = $state('');
 
 	function formatINR(paisa: number): string {
 		const abs = Math.abs(paisa);
@@ -56,9 +63,18 @@
 			} catch {
 				recurringList = [];
 			}
+		} else if (activeTab === 'vendors') {
+			data = null;
+			try {
+				const res = await fetch(`/api/analytics/vendors?range=${range}`);
+				vendorData = await res.json();
+			} catch {
+				vendorData = null;
+			}
 		} else {
 			try {
-				const res = await fetch(`/api/analytics/${activeTab}?range=${range}`);
+				const endpoint = activeTab === 'summary' ? 'summary' : activeTab;
+				const res = await fetch(`/api/analytics/${endpoint}?range=${range}`);
 				data = await res.json();
 			} catch {
 				data = null;
@@ -95,20 +111,27 @@
 		'Low'
 	);
 
-	let avgMonthlyIncome = $derived(data?.quickStats?.monthIncome ?? 0);
-	let avgMonthlySpend = $derived(data?.quickStats?.monthExpenses ?? 0);
-	let totalAssets = $derived(data?.quickStats?.totalAssets ?? 0);
-	let monthlyExpAvg = $derived(
-		data?.savingsRateHistory?.length > 0 && data?.quickStats?.monthExpenses
-			? data.quickStats.monthExpenses
-			: 1
-	);
-	let emergencyMonths = $derived(
-		monthlyExpAvg > 0 ? Math.round((totalAssets / monthlyExpAvg) * 10) / 10 : 0
-	);
-
 	let netWorthData = $derived(
 		data?.netWorthTimeline?.map((n: any) => ({ date: n.date, value: n.value })) ?? []
+	);
+
+	let savingsTrend = $derived(
+		data?.savingsRateHistory?.map((r: any) => r.rate) ?? []
+	);
+
+	let expenseTrend = $derived(
+		data?.savingsRateHistory?.map((r: any) => {
+			const month = r.month;
+			return r.rate;
+		})?.slice(-6) ?? []
+	);
+
+	let budgetPacing = $derived(data?.budgetPacing ?? []);
+
+	let filteredVendors = $derived(
+		vendorData?.vendors?.filter((v: any) =>
+			!vendorSearch || v.payee.toLowerCase().includes(vendorSearch.toLowerCase())
+		) ?? []
 	);
 
 	function switchTab(tabId: TabId) {
@@ -143,7 +166,11 @@
 		{@const fixedTotal = fixed.reduce((s: number, r: any) => s + r.avgAmount, 0)}
 		{@const totalIncome = data?.quickStats?.monthIncome || 1}
 		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
-			<Card title="Fixed Commitments">
+			<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Fixed Commitments</h3>
+				<InfoTooltip text="Auto-detected by merchant pattern + regularity." />
+			</div>
 				<p class="text-2xl font-bold" style="color: var(--color-danger);">₹{(fixedTotal / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
 				<p class="text-xs mb-3" style="color: var(--color-text-muted);">{Math.round(fixedTotal / totalIncome * 100)}% of income</p>
 				<div class="space-y-2">
@@ -155,7 +182,11 @@
 					{/each}
 				</div>
 			</Card>
-			<Card title="Variable Spending">
+			<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Variable Spending</h3>
+				<InfoTooltip text="Average non-recurring expenses." />
+			</div>
 				<p class="text-sm mb-2" style="color: var(--color-text-muted);">Average non-recurring expenses</p>
 				{#if data?.treemap?.length > 0}
 					{@const variableTotal = data.treemap.reduce((s: number, c: any) => s + c.amount, 0) - fixedTotal}
@@ -210,86 +241,196 @@
 				<p class="text-center py-4" style="color: var(--color-text-muted);">No recurring transactions detected</p>
 			{/if}
 		</Card>
+	{:else if activeTab === 'vendors' && loading}
+		<p style="color: var(--color-text-muted);">Loading...</p>
+	{:else if activeTab === 'vendors'}
+		<div class="card-header-row" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+			<h3 class="font-semibold" style="color: var(--color-text);">Merchant Rankings</h3>
+			<InfoTooltip text="Merchant rankings by total spend and frequency. Refunds excluded." />
+		</div>
+		<div style="margin-bottom:12px;">
+			<input
+				type="text"
+				placeholder="Search merchants..."
+				bind:value={vendorSearch}
+				style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--color-border);background:var(--color-bg-subtle);color:var(--color-text);font-size:14px;"
+			/>
+		</div>
+		{#if filteredVendors.length > 0}
+			<div class="overflow-x-auto">
+				<table class="w-full text-sm">
+					<thead>
+						<tr class="border-b text-left" style="color: var(--color-text-muted);">
+							<th class="pb-2">#</th>
+							<th class="pb-2">Merchant</th>
+							<th class="pb-2 text-right">Total Spent</th>
+							<th class="pb-2 text-right">Transactions</th>
+							<th class="pb-2 text-right">Avg per Visit</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each filteredVendors as vendor, i}
+							<tr style="border-bottom: 1px solid var(--color-border);">
+								<td class="py-2" style="color: var(--color-text-muted);">{i + 1}</td>
+								<td class="py-2 font-medium">{vendor.payee}</td>
+								<td class="py-2 text-right" style="color: var(--color-danger);">{formatCompact(vendor.total)}</td>
+								<td class="py-2 text-right" style="color: var(--color-text-muted);">{vendor.count}</td>
+								<td class="py-2 text-right">{formatCompact(Math.round(vendor.total / vendor.count))}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{:else}
+			<p class="text-center py-8" style="color: var(--color-text-muted);">No vendor data available</p>
+		{/if}
 	{:else if loading || !data}
 		<p style="color: var(--color-text-muted);">Loading...</p>
-	{:else if activeTab === 'overview'}
-		<Card title="Net Worth Timeline">
-			{#if netWorthData.length > 0}
-				<AreaChart data={netWorthData} />
-			{:else}
-				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
-			{/if}
-		</Card>
-
-		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+	{:else if activeTab === 'summary'}
+		<!-- Summary Tab: KPI Cards -->
+		<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
 			<Card>
-				<h3 class="font-semibold mb-2" style="color: var(--color-text);">Savings Rate</h3>
-				<GaugeChart value={lastSavingsRate} max={100} label="%" />
-				<p class="text-center mt-2 text-sm font-semibold" style="color: var(--color-text-secondary);">{savingsLabel}</p>
+				<div style="display:flex;align-items:center;justify-content:space-between;">
+					<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Net Worth</p>
+					<InfoTooltip text="Total assets minus total liabilities. Updated as of latest transaction." />
+				</div>
+				<p class="text-xl font-bold mt-1" style="color: var(--color-positive);">{formatCompact(data?.quickStats?.netWorth ?? 0)}</p>
+				<div style="margin-top:4px;"><SparkLine data={netWorthData.map((d: any) => d.value)} color="#9fe870" /></div>
 			</Card>
 			<Card>
-				<h3 class="font-semibold mb-2" style="color: var(--color-text);">Financial Health</h3>
-				<GaugeChart
-					value={healthScore}
-					max={100}
-					label=""
-				/>
+				<div style="display:flex;align-items:center;justify-content:space-between;">
+					<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Monthly Income</p>
+					<InfoTooltip text="Current month income. Excludes #refund and #reimbursement." />
+				</div>
+				<p class="text-xl font-bold mt-1" style="color: var(--color-positive);">{formatCompact(data?.quickStats?.monthIncome ?? 0)}</p>
+			</Card>
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;">
+					<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Monthly Burn</p>
+					<InfoTooltip text="Average monthly spending. Excludes #refund and #reimbursement." />
+				</div>
+				<p class="text-xl font-bold mt-1" style="color: var(--color-danger);">{formatCompact(data?.quickStats?.monthExpenses ?? 0)}</p>
+			</Card>
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;">
+					<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Savings Rate</p>
+					<InfoTooltip text="(Income − Expenses) / Income × 100. Excludes #refund and #reimbursement." />
+				</div>
+				<p class="text-xl font-bold mt-1" style="color: var(--color-positive);">{lastSavingsRate}%</p>
+				<p class="text-xs" style="color: var(--color-text-muted);">{savingsLabel}</p>
+			</Card>
+		</div>
+
+		<!-- Budget Pacing -->
+		{#if budgetPacing.length > 0}
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Budget Pacing</h3>
+					<InfoTooltip text="Spending vs budget per category, adjusted for day of month. Refunds excluded." />
+				</div>
+				<div class="space-y-3">
+					{#each budgetPacing.slice(0, 6) as bp}
+						{@const pct = Math.min(150, Math.round((bp.spent / bp.budget) * 100))}
+						{@const over = pct > 100}
+						{@const catLabel = bp.category.split(':').pop() || bp.category}
+						<div>
+							<div class="flex justify-between text-sm mb-1">
+								<span>{catLabel}</span>
+								<span style="color: {over ? 'var(--color-danger)' : 'var(--color-text-muted)'};">{formatCompact(bp.spent)} / {formatCompact(bp.budget)}</span>
+							</div>
+							<div style="height:6px;background:var(--color-bg-subtle);border-radius:3px;overflow:hidden;">
+								<div style="height:100%;width:{Math.min(100, pct)}%;background:{over ? 'var(--color-danger)' : 'var(--color-accent)'};border-radius:3px;transition:width 0.3s;"></div>
+							</div>
+						</div>
+					{/each}
+				</div>
+			</Card>
+		{/if}
+
+		<!-- Health Score + Net Worth Timeline -->
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Financial Health</h3>
+					<InfoTooltip text="Composite: savings (30) + emergency fund (25) + adherence (20) + debt trend (20). Excludes refunds/reimbursements." />
+				</div>
+				<GaugeChart value={healthScore} max={100} label="" />
 				<div class="text-center mt-2">
 					<span class="text-lg font-bold" style="color: var(--color-text);">{healthGrade}</span>
 					<span class="text-sm ml-2" style="color: var(--color-text-secondary);">{healthLabel}</span>
 				</div>
-			</Card>
-		</div>
-
-		<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-			<Card>
-				<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Avg Monthly Income</p>
-				<p class="text-xl font-bold mt-1" style="color: var(--color-positive);">{formatCompact(avgMonthlyIncome)}</p>
-			</Card>
-			<Card>
-				<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Avg Monthly Spend</p>
-				<p class="text-xl font-bold mt-1" style="color: var(--color-danger);">{formatCompact(avgMonthlySpend)}</p>
+				{#if data?.healthScore?.breakdown}
+					<div class="mt-3 space-y-1 text-xs" style="color: var(--color-text-muted);">
+						<div class="flex justify-between"><span>Savings Rate</span><span>{Math.round(data.healthScore.breakdown.savingsRate)}/30</span></div>
+						<div class="flex justify-between"><span>Emergency Fund</span><span>{Math.round(data.healthScore.breakdown.emergencyFund)}/25</span></div>
+						<div class="flex justify-between"><span>Budget Adherence</span><span>{Math.round(data.healthScore.breakdown.budgetAdherence)}/20</span></div>
+						<div class="flex justify-between"><span>Debt Trend</span><span>{Math.round(data.healthScore.breakdown.debtTrend)}/20</span></div>
+					</div>
+				{/if}
 			</Card>
 			<Card>
-				<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Emergency Fund</p>
-				<p class="text-xl font-bold mt-1" style="color: var(--color-warning);">{emergencyMonths} mo</p>
-			</Card>
-			<Card>
-				<p class="text-xs uppercase tracking-wide" style="color: var(--color-text-muted);">Net Worth</p>
-				<p class="text-xl font-bold mt-1" style="color: var(--color-positive);">{formatCompact(data?.quickStats?.netWorth ?? 0)}</p>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Net Worth Timeline</h3>
+					<InfoTooltip text="Running total of assets − liabilities over time." />
+				</div>
+				{#if netWorthData.length > 0}
+					<NetWorthArea data={netWorthData} />
+				{:else}
+					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+				{/if}
 			</Card>
 		</div>
 	{:else if activeTab === 'cashflow'}
-		<Card title="Cash Flow River">
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Cash Flow River</h3>
+				<InfoTooltip text="Income sources → expense categories. Excludes #refund and #reimbursement." />
+			</div>
 			{#if data?.sankey?.length > 0}
-				<SankeyChart data={data.sankey} />
+				<SankeyFlow data={data.sankey} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
 		</Card>
-		<Card title="Monthly Waterfall">
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Monthly Waterfall</h3>
+				<InfoTooltip text="Step-by-step income depletion per month." />
+			</div>
 			{#if data?.waterfall?.length > 0}
-				<WaterfallChart data={data.waterfall} />
+				<WaterfallBar data={data.waterfall} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
 		</Card>
 	{:else if activeTab === 'trends'}
-		<Card title="Year-over-Year Seasonality">
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Year-over-Year Seasonality</h3>
+				<InfoTooltip text="Same-month comparison across years. Spot recurring spikes." />
+			</div>
 			{#if data?.yoy?.length > 0}
-				<YoYOverlay data={data.yoy} />
+				<YoYLines data={data.yoy} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">Need multiple years of data</p>
 			{/if}
 		</Card>
-		<Card title="Category Inflation Tracker">
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Category Inflation Tracker</h3>
+				<InfoTooltip text="6-month moving average of category spending." />
+			</div>
 			{#if data?.inflation?.length > 0}
-				<InflationTracker data={data.inflation} />
+				<InflationLine data={data.inflation} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
 		</Card>
-		<Card title="Spending Density Heatmap">
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Spending Density Heatmap</h3>
+				<InfoTooltip text="Daily spending intensity. Darker = more spent. Excludes refunds." />
+			</div>
 			{#if data?.heatmap?.length > 0}
 				<CalendarHeatmap data={data.heatmap} />
 			{:else}
@@ -297,16 +438,37 @@
 			{/if}
 		</Card>
 	{:else if activeTab === 'categories'}
-		<Card title="Spending Treemap">
-			{#if data?.treemap?.length > 0}
-				<TreemapChart data={data.treemap} />
-			{:else}
-				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
-			{/if}
-		</Card>
-		<Card title="Category Breakdown Over Time">
+		<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Spending Treemap</h3>
+					<InfoTooltip text="Proportional spending by category. Larger = more spent. Refunds excluded." />
+				</div>
+				{#if data?.treemap?.length > 0}
+					<SpendTreemap data={data.treemap} />
+				{:else}
+					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+				{/if}
+			</Card>
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Category Breakdown</h3>
+					<InfoTooltip text="Proportional spending by category. Refunds excluded." />
+				</div>
+				{#if data?.treemap?.length > 0}
+					<CategoryPie data={data.treemap.map((t: any) => ({ account: t.category, amount: t.amount }))} />
+				{:else}
+					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
+				{/if}
+			</Card>
+		</div>
+		<Card>
+			<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+				<h3 class="font-semibold" style="color: var(--color-text);">Category Composition Over Time</h3>
+				<InfoTooltip text="Category composition over time." />
+			</div>
 			{#if data?.stackedBar?.length > 0}
-				<StackedBarChart data={data.stackedBar} />
+				<CategoryStackedBar data={data.stackedBar} />
 			{:else}
 				<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 			{/if}
@@ -315,7 +477,11 @@
 		{#if loading || !data}
 			<p style="color: var(--color-text-muted);">Loading...</p>
 		{:else}
-			<Card title="Month-End Projection">
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Month-End Projection</h3>
+					<InfoTooltip text="At-this-rate month-end projection per category." />
+				</div>
 				<p class="text-xs mb-3" style="color: var(--color-text-muted);">Based on current spending pace</p>
 				{#if data?.budgetVelocity?.length > 0}
 					<BudgetVelocity data={data.budgetVelocity} totalBudget={data.budgetVelocity.reduce((s: number, d: any) => s + d.budget, 0)} />
@@ -323,9 +489,13 @@
 					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 				{/if}
 			</Card>
-			<Card title="Net Worth Forecast (6 months)">
+			<Card>
+				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+					<h3 class="font-semibold" style="color: var(--color-text);">Net Worth Forecast (6 months)</h3>
+					<InfoTooltip text="6-month projection from monthly net worth trend. Band = uncertainty." />
+				</div>
 				{#if data?.netWorthForecast?.length > 0}
-					<NetWorthForecast data={data.netWorthForecast} />
+					<ForecastArea data={data.netWorthForecast} />
 				{:else}
 					<p class="text-center py-8" style="color: var(--color-text-muted);">No data yet</p>
 				{/if}
