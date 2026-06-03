@@ -105,8 +105,20 @@ export const POST: RequestHandler = async ({ request }) => {
 				? `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`
 				: dateRaw;
 
-			const debit = toPaisa(mapping.debit ? row[mapping.debit] : undefined);
-			const credit = toPaisa(mapping.credit ? row[mapping.credit] : undefined);
+			let debit = toPaisa(mapping.debit ? row[mapping.debit] : undefined);
+			let credit = toPaisa(mapping.credit ? row[mapping.credit] : undefined);
+
+			// Single amount column: positive = credit, negative = debit
+			if (!debit && !credit && mapping.amount) {
+				const amountVal = toPaisa(row[mapping.amount]);
+				if (amountVal != null) {
+					if (amountVal < 0) {
+						debit = Math.abs(amountVal);
+					} else {
+						credit = amountVal;
+					}
+				}
+			}
 
 			if (!debit && !credit) {
 				errors.push({ row: idx + 1, message: 'No amount found' });

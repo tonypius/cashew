@@ -23,6 +23,7 @@
 		description: '',
 		debit: '',
 		credit: '',
+		amount: '',
 		reference: ''
 	});
 
@@ -34,8 +35,9 @@
 	const fieldLabels: Record<string, string> = {
 		date: 'Date',
 		description: 'Description',
-		debit: 'Debit',
-		credit: 'Credit',
+		debit: 'Debit (or negative amount)',
+		credit: 'Credit (or positive amount)',
+		amount: 'Single Amount column',
 		reference: 'Reference'
 	};
 
@@ -136,7 +138,7 @@
 		parseErrors = [];
 		csvColumns = [];
 		sampleRows = [];
-		columnMapping = { date: '', description: '', debit: '', credit: '', reference: '' };
+		columnMapping = { date: '', description: '', debit: '', credit: '', amount: '', reference: '' };
 		step = 'upload';
 	}
 
@@ -251,7 +253,7 @@
 							<thead>
 								<tr class="border-b text-left text-[#868685]">
 									{#each csvColumns as col}
-										<th class="px-3 py-1.5 font-medium {columnMapping.date === col || columnMapping.description === col || columnMapping.debit === col || columnMapping.credit === col || columnMapping.reference === col ? 'text-[#054d28]' : ''}">
+										<th class="px-3 py-1.5 font-medium {columnMapping.date === col || columnMapping.description === col || columnMapping.debit === col || columnMapping.credit === col || columnMapping.amount === col || columnMapping.reference === col ? 'text-[#054d28]' : ''}">
 										{col}
 										</th>
 									{/each}
