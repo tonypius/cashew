@@ -196,53 +196,59 @@ export async function classifyTransactions(
 
 	const corrections = loadCorrections();
 	const fewShotBlock = buildFewShotBlock(corrections);
-
 	const systemContent = SYSTEM_PROMPT + `\n\nALLOWED CATEGORIES:\n${JSON.stringify(allowedCategories)}` + fewShotBlock;
 
-	const userContent = `Classify the following transactions:\n${payees.map((p, i) => `${i + 1}. ${p}`).join('\n')}`;
+	// Batch payees in groups of 20 to avoid context overflow
+	const BATCH_SIZE = 20;
+	const allResults: AIClassification[] = [];
 
-	try {
-		const res = await fetch(`${url}/api/chat`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				model,
-				messages: [
-					{ role: 'system', content: systemContent },
-					{ role: 'user', content: userContent }
-				],
-				stream: false,
-				format: buildSchema(allowedCategories),
-				options: {
-					temperature: 0.0,
-					num_ctx: 2048,
-					keep_alive: '5m'
-				}
-			}),
-			signal: AbortSignal.timeout(120000)
-		});
+	for (let i = 0; i < payees.length; i += BATCH_SIZE) {
+		const batch = payees.slice(i, i + BATCH_SIZE);
+		const userContent = `Classify the following transactions:\n${batch.map((p, idx) => `${idx + 1}. ${p}`).join('\n')}`;
 
-		if (!res.ok) {
-			const errText = await res.text().catch(() => '');
-			throw new Error(`Ollama returned ${res.status}: ${errText}`);
+		try {
+			const res = await fetch(`${url}/api/chat`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					model,
+					messages: [
+						{ role: 'system', content: systemContent },
+						{ role: 'user', content: userContent }
+					],
+					stream: false,
+					format: buildSchema(allowedCategories),
+					options: {
+						temperature: 0.0,
+						num_ctx: 4096,
+						keep_alive: '5m'
+					}
+				}),
+				signal: AbortSignal.timeout(120000)
+			});
+
+			if (!res.ok) continue;
+
+			const data = await res.json();
+			const msgContent = data.message?.content;
+			if (!msgContent) continue;
+
+			const parsed = JSON.parse(msgContent);
+			const batchResults = (parsed.results || [])
+				.filter((r: any) => r.suggested_category && r.suggested_category.startsWith('Expenses:'))
+				.map((r: any) => ({
+					payee: r.original_transaction,
+					account: r.suggested_category,
+					confidence: (r.confidence_score ?? 0) / 100,
+					regexRule: r.regex_rule || ''
+				}));
+			allResults.push(...batchResults);
+		} catch {
+			continue;
 		}
-
-		const data = await res.json();
-		const content = data.message?.content;
-		if (!content) return [];
-
-		const parsed = JSON.parse(content);
-		return (parsed.results || [])
-			.filter((r: any) => r.suggested_category && r.suggested_category.startsWith('Expenses:'))
-			.map((r: any) => ({
-				payee: r.original_transaction,
-				account: r.suggested_category,
-				confidence: (r.confidence_score ?? 0) / 100,
-				regexRule: r.regex_rule || ''
-			}));
-	} catch {
-		return [];
 	}
+
+	return allResults;
 }
 
 export async function suggestRule(

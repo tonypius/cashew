@@ -309,6 +309,7 @@
 	let showHelp = $state(false);
 
 	$effect(() => {
+		page;
 		loadReview();
 	});
 </script>
