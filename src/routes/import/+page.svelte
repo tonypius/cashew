@@ -26,6 +26,11 @@
 		reference: ''
 	});
 
+	// Account & tags state
+	let allAccounts = $state<string[]>([]);
+	let selectedAccount = $state(BANK_PROFILES[0].account);
+	let customTags = $state('');
+
 	const fieldLabels: Record<string, string> = {
 		date: 'Date',
 		description: 'Description',
@@ -33,6 +38,27 @@
 		credit: 'Credit',
 		reference: 'Reference'
 	};
+
+	// Filter accounts to only Assets/Liabilities (contra accounts)
+	let contraAccounts = $derived(
+		allAccounts.filter(a => a.startsWith('Assets:') || a.startsWith('Liabilities:')).sort()
+	);
+
+	// Update selected account when bank profile changes
+	$effect(() => {
+		const profile = BANK_PROFILES.find(p => p.name === profileName);
+		selectedAccount = profile?.account || 'Assets:Bank:Unknown';
+	});
+
+	async function loadAccounts() {
+		try {
+			const res = await fetch('/api/accounts');
+			const data = await res.json();
+			allAccounts = (data.accounts || data).map((a: any) => typeof a === 'string' ? a : a.name || a.account).sort();
+		} catch {
+			allAccounts = [];
+		}
+	}
 
 	async function handleFile(f: File) {
 		file = f;
@@ -43,9 +69,6 @@
 		if (!file) return;
 		importing = true;
 		parseErrors = [];
-
-		// PDF support disabled until Docling dependencies are installed
-		// See scripts/pdf-extract.py and src/routes/import/pdf/+server.ts
 
 		const formData = new FormData();
 		formData.append('file', file);
@@ -74,6 +97,7 @@
 		formData.append('file', file);
 		formData.append('bankProfile', profileName);
 		formData.append('mapping', JSON.stringify(columnMapping));
+		formData.append('account', selectedAccount);
 
 		const res = await fetch('/import', { method: 'POST', body: formData });
 		const data = await res.json();
@@ -89,7 +113,7 @@
 		const res = await fetch('/import', {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ transactions, profileName })
+			body: JSON.stringify({ transactions, profileName, account: selectedAccount, tags: customTags })
 		});
 		const data = await res.json();
 
@@ -124,6 +148,14 @@
 		const used = new Set(mappedColumns());
 		return csvColumns.filter((c) => !used.has(c));
 	}
+
+	function parsedTags(): string[] {
+		return customTags.trim().split(/\s+/).filter(Boolean).map(t => t.startsWith('#') ? t : '#' + t);
+	}
+
+	$effect(() => {
+		loadAccounts();
+	});
 </script>
 
 <div class="space-y-6">
@@ -134,8 +166,9 @@
 			<div class="space-y-4">
 				<div>
 					<label for="bank-profile" class="text-sm font-medium text-[#454745]">Bank Profile</label>
+					<p class="text-xs text-[#868685] mb-1">Pre-configured column mappings for common bank statements</p>
 					<select
-							id="bank-profile"
+						id="bank-profile"
 						bind:value={profileName}
 						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2"
 					>
@@ -144,6 +177,36 @@
 						{/each}
 					</select>
 				</div>
+
+				<div>
+					<label for="contra-account" class="text-sm font-medium text-[#454745]">Contra Account</label>
+					<p class="text-xs text-[#868685] mb-1">The bank or credit card account these transactions belong to</p>
+					<select
+						id="contra-account"
+						bind:value={selectedAccount}
+						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2"
+					>
+						{#each contraAccounts as acc}
+							<option value={acc}>{acc}</option>
+						{/each}
+						{#if !contraAccounts.includes(selectedAccount)}
+							<option value={selectedAccount} selected>{selectedAccount}</option>
+						{/if}
+					</select>
+				</div>
+
+				<div>
+					<label for="custom-tags" class="text-sm font-medium text-[#454745]">Tags (optional)</label>
+					<p class="text-xs text-[#868685] mb-1">Applied to all transactions in this import</p>
+					<input
+						id="custom-tags"
+						type="text"
+						bind:value={customTags}
+						placeholder="#personal #trip-goa"
+						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2 text-sm"
+					/>
+				</div>
+
 				<Dropzone ondrop={handleFile} />
 				<p class="text-xs text-[#868685] mt-1">Accepts CSV files (PDF support coming soon)</p>
 				{#if importing}
@@ -163,7 +226,7 @@
 						<label for="map-{field}" class="w-28 text-sm font-medium text-[#454745]">{label}</label>
 						<select
 							bind:value={columnMapping[field]}
-								id="map-{field}"
+							id="map-{field}"
 							class="flex-1 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
 						>
 							<option value="">-- skip --</option>
@@ -241,6 +304,18 @@
 					{duplicates} duplicate(s) skipped
 				</p>
 			{/if}
+
+			<div class="flex flex-wrap gap-4 text-sm text-[#454745] mb-4">
+				<span>Account: <strong>{selectedAccount}</strong></span>
+				{#if parsedTags().length > 0}
+					<span>Tags:
+						{#each parsedTags() as tag}
+							<span class="inline-block rounded-full bg-[rgba(159,232,112,0.15)] px-2 py-0.5 mr-1">{tag}</span>
+						{/each}
+					</span>
+				{/if}
+			</div>
+
 			<p class="text-sm text-[#454745] mb-4">{transactions.length} new transactions found</p>
 
 			<div class="overflow-x-auto">

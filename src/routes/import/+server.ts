@@ -17,6 +17,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const file = formData.get('file') as File;
 	const profileName = formData.get('bankProfile') as string;
 	const mappingRaw = formData.get('mapping') as string | null;
+	const accountOverride = formData.get('account') as string | null;
 
 	if (!file) {
 		return json({ error: 'Missing file' }, { status: 400 });
@@ -70,7 +71,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	// Mapping provided — parse with custom mapping
 	const mapping = JSON.parse(mappingRaw) as Record<string, string>;
 	const profile = BANK_PROFILES.find((p) => p.name === profileName);
-	const account = profile?.account || 'Assets:Bank:Unknown';
+	const account = accountOverride || profile?.account || 'Assets:Bank:Unknown';
 
 	const parseResult = Papa.parse(csvContent, {
 		header: true,
@@ -150,15 +151,20 @@ export const POST: RequestHandler = async ({ request }) => {
 // Step 3: Confirm import
 export const PUT: RequestHandler = async ({ request }) => {
 	const body = await request.json();
-	const { transactions, profileName } = body as {
+	const { transactions, profileName, account: accountOverride, tags: tagsRaw } = body as {
 		transactions: ImportRow[];
 		profileName: string;
+		account?: string;
+		tags?: string;
 	};
 
 	const profile = BANK_PROFILES.find((p) => p.name === profileName);
-	if (!profile) {
-		return json({ error: 'Unknown bank profile' }, { status: 400 });
-	}
+	const account = accountOverride || profile?.account || 'Assets:Bank:Unknown';
+
+	// Parse tags
+	const tags = tagsRaw
+		? tagsRaw.trim().split(/\s+/).filter(Boolean).map((t: string) => t.startsWith('#') ? t : '#' + t)
+		: [];
 
 	const { rules, db } = getAppState();
 	let categorized = 0;
@@ -185,11 +191,12 @@ export const PUT: RequestHandler = async ({ request }) => {
 				postings: [
 					{ account: matchedAccount, amount: Math.abs(amount), commodity: 'INR' },
 					{
-						account: profile.account,
+						account: account,
 						amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
 						commodity: 'INR'
 					}
-				]
+				],
+				metadata: tags.length > 0 ? { tags } : undefined
 			});
 		} else {
 			unmatchedTxns.push({
@@ -205,11 +212,12 @@ export const PUT: RequestHandler = async ({ request }) => {
 						commodity: 'INR'
 					},
 					{
-						account: profile.account,
+						account: account,
 						amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
 						commodity: 'INR'
 					}
-				]
+				],
+				metadata: tags.length > 0 ? { tags } : undefined
 			});
 		}
 	}
