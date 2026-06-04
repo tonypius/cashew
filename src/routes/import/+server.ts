@@ -11,6 +11,23 @@ import { classifyTransactions, loadSettings, saveCorrection } from '$lib/server/
 import type { Transaction, ImportRow } from '$lib/types';
 import Papa from 'papaparse';
 
+
+
+function isRefundPayee(payee: string): boolean {
+	return /\b(refund|reversal|reversed|cancelled|cancellation|returned)\b/i.test(payee);
+}
+
+function isReimbursementPayee(payee: string): boolean {
+	return /\b(reimbursement|reimb)\b/i.test(payee);
+}
+
+function detectAutoTags(payee: string): string[] {
+	const autoTags: string[] = [];
+	if (isRefundPayee(payee)) autoTags.push('#refund');
+	if (isReimbursementPayee(payee)) autoTags.push('#reimbursement');
+	return autoTags;
+}
+
 // Step 1: Upload CSV and get raw preview (columns + sample rows)
 export const POST: RequestHandler = async ({ request }) => {
 	const formData = await request.formData();
@@ -192,47 +209,51 @@ export const PUT: RequestHandler = async ({ request }) => {
 
 		const matchedAccount = matchRule(row.payee, rules);
 
-		if (matchedAccount) {
-			categorized++;
-			matchedTxns.push({
-				id: 0,
-				date: row.date,
-				payee: row.payee,
-				state: 'cleared',
-				code: row.reference,
-				postings: [
-					{ account: matchedAccount, amount: Math.abs(amount), commodity: 'INR' },
-					{
-						account: account,
-						amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
-						commodity: 'INR'
-					}
-				],
-				metadata: tags.length > 0 ? { tags } : undefined
-			});
-		} else {
-			unmatchedTxns.push({
-				id: 0,
-				date: row.date,
-				payee: row.payee,
-				state: 'uncleared',
-				code: row.reference,
-				postings: [
-					{
-						account: 'Expenses:Uncategorized',
-						amount: Math.abs(amount),
-						commodity: 'INR'
-					},
-					{
-						account: account,
-						amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
-						commodity: 'INR'
-					}
-				],
-				metadata: tags.length > 0 ? { tags } : undefined
-			});
+			if (matchedAccount) {
+				categorized++;
+				const autoTags = detectAutoTags(row.payee);
+				const allTags = [...new Set([...tags, ...autoTags])];
+				matchedTxns.push({
+					id: 0,
+					date: row.date,
+					payee: row.payee,
+					state: 'cleared',
+					code: row.reference,
+					postings: [
+						{ account: matchedAccount, amount: Math.abs(amount), commodity: 'INR' },
+						{
+							account: account,
+							amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
+							commodity: 'INR'
+						}
+					],
+					metadata: allTags.length > 0 ? { tags: allTags } : undefined
+				});
+			} else {
+				const autoTags = detectAutoTags(row.payee);
+				const allTags = [...new Set([...tags, ...autoTags])];
+				unmatchedTxns.push({
+					id: 0,
+					date: row.date,
+					payee: row.payee,
+					state: 'uncleared',
+					code: row.reference,
+					postings: [
+						{
+							account: 'Expenses:Uncategorized',
+							amount: Math.abs(amount),
+							commodity: 'INR'
+						},
+						{
+							account: account,
+							amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
+							commodity: 'INR'
+						}
+					],
+					metadata: allTags.length > 0 ? { tags: allTags } : undefined
+				});
+			}
 		}
-	}
 
 	// AI auto-categorization for unmatched transactions
 	const settings = loadSettings();
