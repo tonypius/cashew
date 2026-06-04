@@ -309,7 +309,7 @@
 	let showHelp = $state(false);
 
 	$effect(() => {
-		page;
+		const _p = page;
 		loadReview();
 	});
 </script>
@@ -326,6 +326,7 @@
 			>Keyboard shortcuts</button>
 			{#if total > 0}
 				<Badge variant="warning">{total} uncategorized</Badge>
+				<span class="text-xs text-[#868685]">Showing {(page - 1) * 25 + 1}–{Math.min(page * 25, total)} of {total}</span>
 			{/if}
 		</div>
 	</div>
