@@ -31,6 +31,7 @@
 	let allAccounts = $state<string[]>([]);
 	let selectedAccount = $state(BANK_PROFILES[0].account);
 	let customTags = $state('');
+	let importStage = $state('');
 
 	const fieldLabels: Record<string, string> = {
 		date: 'Date',
@@ -379,3 +380,16 @@
 		</Card>
 	{/if}
 </div>
+
+<style>
+	@keyframes progress {
+		0% { width: 0%; }
+		20% { width: 30%; }
+		50% { width: 60%; }
+		80% { width: 85%; }
+		100% { width: 95%; }
+	}
+	.animate-progress {
+		animation: progress 8s ease-out forwards;
+	}
+</style>
