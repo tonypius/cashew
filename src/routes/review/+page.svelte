@@ -39,6 +39,11 @@
 	// Keyboard navigation state
 	let focusedIndex = $state(-1);
 
+	// Last saved rule — for 'apply to all matching' feature
+	let lastSavedRule = $state<{ pattern: string; account: string } | null>(null);
+	let applyingRule = $state(false);
+	let ruleApplyResult = $state<{ count: number } | null>(null);
+
 	function shortName(account: string): string {
 		return account.replace(/^Expenses:/, '').replace(/^Income:/, '').replace(/^Assets:/, '').replace(/^Liabilities:/, '');
 	}
@@ -170,18 +175,22 @@
 
 	async function confirmRule() {
 		if (!rulePrompt) return;
+		const savedPattern = rulePrompt.pattern;
+		const savedAccount = rulePrompt.account;
 		const res = await fetch('/review', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
 				transactionId: rulePrompt.txnId,
-				account: rulePrompt.account,
+				account: savedAccount,
 				generateRule: true,
-				customPattern: rulePrompt.pattern
+				customPattern: savedPattern
 			})
 		});
 		rulePrompt = null;
 		if (res.ok) {
+			lastSavedRule = { pattern: savedPattern, account: savedAccount };
+			ruleApplyResult = null;
 			await loadReview();
 		}
 	}
@@ -229,6 +238,30 @@
 		rulePrompt = null;
 		if (res.ok) {
 			await loadReview();
+		}
+	}
+
+	async function applyRuleToAll() {
+		if (!lastSavedRule) return;
+		applyingRule = true;
+		ruleApplyResult = null;
+		try {
+			const res = await fetch('/review', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'apply-rule',
+					pattern: lastSavedRule.pattern,
+					account: lastSavedRule.account
+				})
+			});
+			const data = await res.json();
+			if (res.ok) {
+				ruleApplyResult = { count: data.updated || 0 };
+				await loadReview();
+			}
+		} finally {
+			applyingRule = false;
 		}
 	}
 
@@ -390,6 +423,36 @@
 			</div>
 		{/if}
 
+		{#if lastSavedRule && !rulePrompt}
+			<div class="bg-[#fafff5] rounded-[16px] border-2 border-[#9fe870] p-4 flex items-center justify-between">
+				<div>
+					<p class="font-semibold text-[#0e0f0c]">
+						Rule saved: <code class="text-sm bg-white rounded px-1.5 py-0.5 border border-[rgba(14,15,12,0.12)]">{lastSavedRule.pattern}</code>
+						→ <span class="text-[#054d28]">{lastSavedRule.account}</span>
+					</p>
+					{#if ruleApplyResult}
+						<p class="text-sm text-[#054d28] mt-1 font-medium">
+							✓ Applied to {ruleApplyResult.count} matching transaction{ruleApplyResult.count !== 1 ? 's' : ''}
+						</p>
+					{:else}
+						<p class="text-sm text-[#454745] mt-1">Check this rule against all pending uncategorized transactions?</p>
+					{/if}
+				</div>
+				<div class="flex gap-2">
+					{#if !ruleApplyResult && !applyingRule}
+						<Button onclick={applyRuleToAll}>
+							Check &amp; apply
+						</Button>
+					{:else if applyingRule}
+						<span class="text-sm text-[#868685]">Checking...</span>
+					{/if}
+					<Button variant="secondary" onclick={() => { lastSavedRule = null; ruleApplyResult = null; }}>
+						Dismiss
+					</Button>
+				</div>
+			</div>
+		{/if}
+
 		{#if bulkPrompt}
 			<div class="bg-[#fafff5] rounded-[16px] border-2 border-[#9fe870] p-4 flex items-center justify-between">
 				<div>
@@ -415,6 +478,9 @@
 			{#each transactions as txn, i}
 				{@const siblingCount = payeeCounts[txn.payee] || 1}
 				{@const focused = i === focusedIndex}
+					{@const uncategorizedPosting = txn.postings.find(p => p.account === 'Expenses:Uncategorized')}
+					{@const otherPosting = txn.postings.find(p => p.account !== 'Expenses:Uncategorized')}
+					{@const isDebit = uncategorizedPosting && uncategorizedPosting.amount > 0}
 				<div
 					class="bg-white rounded-[16px] border p-4 flex items-center gap-4 transition-colors {focused
 						? 'border-[#9fe870] ring-2 ring-[rgba(159,232,112,0.3)]'
@@ -440,16 +506,21 @@
 								AI: {ai.account.replace('Expenses:', '')} ({Math.round(ai.confidence * 100)}%)
 							</button>
 						{/if}
-						<div class="text-sm text-[#454745] mt-1">
-							{#each txn.postings as posting}
-								{#if posting.amount > 0}
-									{(posting.amount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-									{posting.commodity}
-									-
-									{posting.account}
-								{/if}
-							{/each}
-						</div>
+						{#if otherPosting}
+							<div class="text-sm text-[#454745] mt-1 flex items-center gap-2">
+								<span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {isDebit ? 'bg-[rgba(208,50,56,0.1)] text-[#d03238]' : 'bg-[rgba(5,77,40,0.1)] text-[#054d28]'}">
+									{isDebit ? '↓ Debit' : '↑ Credit'}
+								</span>
+								<span class="font-medium">
+									₹{(Math.abs(uncategorizedPosting?.amount || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+								</span>
+								<span class="text-[#868685]">
+									{isDebit ? 'from' : 'to'}
+									<span class="font-medium text-[#454745]">{shortName(otherPosting.account)}</span>
+								</span>
+							</div>
+						{/if}
+
 						<div class="mt-1">
 							{#if editingTags === txn.id}
 								<div class="flex items-center gap-1">

@@ -159,6 +159,42 @@ export function queryTransactions(
 	return { transactions, total };
 }
 
+export function resolveTransactionIds(
+	db: Database.Database,
+	filters: {
+		account?: string;
+		dateFrom?: string;
+		dateTo?: string;
+		search?: string;
+	}
+): number[] {
+	let where = '1=1';
+	const params: any[] = [];
+
+	if (filters.account) {
+		where += ' AND t.id IN (SELECT transaction_id FROM postings WHERE account LIKE ?)';
+		params.push(`%${filters.account}%`);
+	}
+	if (filters.dateFrom) {
+		where += ' AND t.date >= ?';
+		params.push(filters.dateFrom);
+	}
+	if (filters.dateTo) {
+		where += ' AND t.date <= ?';
+		params.push(filters.dateTo);
+	}
+	if (filters.search) {
+		where += ' AND (t.payee LIKE ? OR t.id IN (SELECT transaction_id FROM postings WHERE account LIKE ?))';
+		params.push(`%${filters.search}%`, `%${filters.search}%`);
+	}
+
+	const rows = db.prepare(
+		`SELECT t.id FROM transactions t WHERE ${where} ORDER BY t.date DESC, t.id DESC`
+	).all(...params) as any[];
+
+	return rows.map((r: any) => r.id);
+}
+
 export function insertTransaction(
 	db: Database.Database,
 	txn: Transaction,

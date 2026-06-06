@@ -13,6 +13,8 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, EC
 - Hash-based duplicate detection
 - Per-row error tracking (missing date, no amount, parse failures)
 - PDF import via Docling (table extraction from password-protected statements)
+- Balance validation — all imported transactions enforce double-entry balance-to-zero
+- Progress bar with animated loader during import confirmation
 - Legacy ledger import script (`scripts/import-ledger.ts`) for migrating from other tools
   - `--account <account>` — contra account for single-posting transactions (required if any exist)
   - `--no-ai` — skip Ollama AI classification
@@ -38,11 +40,13 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, EC
 
 ### Review Inbox
 - Uncategorized transaction queue with pagination
+- Debit/credit indicators with bank account info on each transaction
 - Inline tagging — add `#tags` while categorizing, preserved through categorization
 - AI suggestion badges with confidence colors (green >= 90%, yellow >= 70%)
 - AI-suggested regex pre-filled in rule prompt
 - Keyboard navigation (j/k or arrows, Tab to cycle categories, Enter to confirm)
 - Bulk apply with rule preview
+- Apply saved rule to all matching pending transactions in one click
 
 ### Analytics Lab
 7-tab analytics page with time range selector (3M/6M/1Y/3Y/5Y/FY/All). The root `/` redirects to `/analytics`. Info tooltips on every widget explain what each metric shows.
@@ -66,6 +70,11 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 ### Transactions
 - Full transaction list with search, filter, pagination
 - Filter by account, date range, state
+- Debit/credit indicators — each row shows direction (↓ Debit / ↑ Credit) with source/destination bank account
+- Category column showing expense/income account alongside the bank account
+- Bulk edit — select transactions (including "select all matching filters") and apply changes in one shot:
+  - Account find-and-replace (from → to)
+  - Set date, state, or tags
 - Tag system — add `#tags` to transactions, stored in ledger metadata
 - Inline tag editing with `#tag` format
 - Manual entry form

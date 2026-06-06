@@ -64,7 +64,12 @@
       "Bash(curl -s http://localhost:5174/api/dashboard?months=0)",
       "Bash(node *)",
       "Bash(cat)",
-      "Bash(python3 /tmp/fix_analytics.py)"
+      "Bash(python3 /tmp/fix_analytics.py)",
+      "Bash(sed -i '125s/.*/\\\\t│   │   │   ├── analytics.ts     # Analytics queries \\(7 tab data functions, tag exclusion, health score\\)/' README.md)",
+      "Bash(sed -i '331s/.*/| Phase 4 | Analytics | Complete | Dashboard KPI cards, Analytics Lab with 6 tabs, Chart.js charts, financial year support, net worth forecasting |/' README.md)",
+      "Bash(curl -s \"http://localhost:5173/api/analytics/summary?range=3Y\")",
+      "Bash(curl -s \"http://localhost:5173/api/analytics/trends?range=3Y\")",
+      "Bash(curl -s -X POST http://localhost:5173/import -F file=@/tmp/test-import.csv -F 'bankProfile=HDFC Debit' -F 'mapping={\"date\":\"Date\",\"description\":\"Narration\",\"debit\":\"Withdrawal Amt.\",\"credit\":\"Deposit Amt.\",\"reference\":\"Chq./Ref.No.\"}')"
     ]
   }
 }

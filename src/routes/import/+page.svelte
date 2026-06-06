@@ -355,12 +355,21 @@
 				{/if}
 			</div>
 
-			<div class="flex gap-3 mt-6">
-				<Button onclick={confirmImport} disabled={importing}>
-					Confirm Import ({transactions.length})
-				</Button>
-				<Button variant="secondary" onclick={reset}>Cancel</Button>
-			</div>
+			{#if importing}
+				<div class="mt-6 space-y-3">
+					<p class="text-sm text-[#454745]">Importing {transactions.length} transactions...</p>
+					<div class="w-full bg-[#e8ebe6] rounded-full h-2 overflow-hidden">
+						<div class="h-full bg-[#9fe870] rounded-full animate-progress"></div>
+					</div>
+				</div>
+			{:else}
+				<div class="flex gap-3 mt-6">
+					<Button onclick={confirmImport}>
+						Confirm Import ({transactions.length})
+					</Button>
+					<Button variant="secondary" onclick={reset}>Cancel</Button>
+				</div>
+			{/if}
 		</Card>
 	{:else if step === 'done'}
 		<Card title="Import Complete">

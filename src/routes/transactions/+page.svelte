@@ -25,6 +25,153 @@
 	let editingTags = $state<number | null>(null);
 	let tagInput = $state('');
 
+	// Bulk edit state
+	let selectedIds = $state<Set<number>>(new Set());
+	let selectAllMode = $state<boolean>(false); // true = select all matching filters
+	let bulkApplying = $state(false);
+	let bulkResult = $state<{ updated: number } | null>(null);
+
+	// Bulk edit fields
+	let bulkAccountEnabled = $state(false);
+	let bulkFromAccount = $state('');
+	let bulkToAccount = $state('');
+	let bulkDateEnabled = $state(false);
+	let bulkDate = $state('');
+	let bulkStateEnabled = $state(false);
+	let bulkState = $state('cleared');
+	let bulkTagsAddEnabled = $state(false);
+	let bulkTagsAdd = $state('');
+	let bulkTagsRemoveEnabled = $state(false);
+	let bulkTagsRemove = $state('');
+
+	let allOnPageSelected = $derived(
+		transactions.length > 0 && transactions.every(t => selectedIds.has(t.id))
+	);
+
+	let selectionCount = $derived(
+		selectAllMode ? total : selectedIds.size
+	);
+
+	function toggleSelect(id: number) {
+		if (selectAllMode) {
+			// Switch from "all" to explicit selection — populate from current page minus this one
+			selectAllMode = false;
+			const newSet = new Set(transactions.map(t => t.id));
+			newSet.delete(id);
+			selectedIds = newSet;
+			return;
+		}
+		const newSet = new Set(selectedIds);
+		if (newSet.has(id)) {
+			newSet.delete(id);
+		} else {
+			newSet.add(id);
+		}
+		selectedIds = newSet;
+	}
+
+	function toggleSelectAll() {
+		if (selectAllMode) {
+			clearSelection();
+		} else if (allOnPageSelected) {
+			// All on page selected — offer "select all matching"
+			if (total > transactions.length) {
+				selectAllMode = true;
+			} else {
+				clearSelection();
+			}
+		} else {
+			// Select all on page
+			selectedIds = new Set(transactions.map(t => t.id));
+			selectAllMode = false;
+		}
+	}
+
+	function selectAllMatching() {
+		selectAllMode = true;
+	}
+
+	function clearSelection() {
+		selectedIds = new Set();
+		selectAllMode = false;
+		bulkResult = null;
+	}
+
+	function parseTagInput(input: string): string[] {
+		return input.trim().split(/\s+/).filter(Boolean).map(t => t.startsWith('#') ? t : '#' + t);
+	}
+
+	// Auto-populate bulkFromAccount from most common expense account in selection
+	function getMostCommonAccount(): string {
+		const counts: Record<string, number> = {};
+		for (const txn of transactions) {
+			if (!selectedIds.has(txn.id)) continue;
+			for (const p of txn.postings) {
+				if (p.amount > 0) {
+					counts[p.account] = (counts[p.account] || 0) + 1;
+				}
+			}
+		}
+		let best = '';
+		let bestCount = 0;
+		for (const [acc, count] of Object.entries(counts)) {
+			if (count > bestCount) { best = acc; bestCount = count; }
+		}
+		return best;
+	}
+
+	async function applyBulkEdit() {
+		bulkApplying = true;
+		bulkResult = null;
+
+		const body: any = {};
+
+		// Target
+		if (selectAllMode) {
+			body.filters = {};
+			if (search) body.filters.search = search;
+			if (dateFrom) body.filters.dateFrom = dateFrom;
+			if (dateTo) body.filters.dateTo = dateTo;
+			if (accountFilter) body.filters.account = accountFilter;
+		} else {
+			body.transactionIds = [...selectedIds];
+		}
+
+		// Mutations
+		if (bulkAccountEnabled && bulkFromAccount && bulkToAccount) {
+			body.accountReplace = { from: bulkFromAccount, to: bulkToAccount };
+		}
+		if (bulkDateEnabled && bulkDate) {
+			body.dateSet = bulkDate;
+		}
+		if (bulkStateEnabled && bulkState) {
+			body.stateSet = bulkState;
+		}
+		if (bulkTagsAddEnabled && bulkTagsAdd.trim()) {
+			body.tagsAdd = parseTagInput(bulkTagsAdd);
+		}
+		if (bulkTagsRemoveEnabled && bulkTagsRemove.trim()) {
+			body.tagsRemove = parseTagInput(bulkTagsRemove);
+		}
+
+		try {
+			const res = await fetch('/api/transactions/bulk', {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body)
+			});
+			const data = await res.json();
+			if (res.ok) {
+				bulkResult = { updated: data.updated || 0 };
+				if (!selectAllMode) clearSelection();
+				else { selectedIds = new Set(); selectAllMode = false; }
+				await loadTransactions();
+			}
+		} finally {
+			bulkApplying = false;
+		}
+	}
+
 	async function loadAccounts() {
 		try {
 			const res = await fetch('/api/accounts');
@@ -54,6 +201,10 @@
 
 	function formatAmount(paisa: number): string {
 		return (Math.abs(paisa) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+	}
+
+	function shortName(account: string): string {
+		return account.replace(/^Expenses:/, '').replace(/^Income:/, '').replace(/^Assets:/, '').replace(/^Liabilities:/, '');
 	}
 
 	function getStateVariant(state: string) {
@@ -195,15 +346,144 @@
 	{#if loading}
 		<p class="text-[#868685]">Loading...</p>
 	{:else}
-		<p class="text-sm text-[#868685]">{total} transactions</p>
+		<div class="flex items-center justify-between">
+			<p class="text-sm text-[#868685]">{total} transactions</p>
+			{#if selectionCount > 0}
+				<p class="text-sm font-medium text-[#054d28]">{selectionCount} selected</p>
+			{/if}
+		</div>
+
+		{#if selectionCount > 0}
+			<div class="bg-[#fafff5] rounded-[16px] border-2 border-[#9fe870] p-4 space-y-3">
+				<div class="flex items-center justify-between">
+					<p class="font-semibold text-[#0e0f0c]">
+						Bulk edit {selectionCount} transaction{selectionCount !== 1 ? 's' : ''}
+					</p>
+					<div class="flex items-center gap-3">
+						{#if bulkResult}
+							<span class="text-sm text-[#054d28] font-medium">✓ Updated {bulkResult.updated} transaction{bulkResult.updated !== 1 ? 's' : ''}</span>
+						{/if}
+						<button onclick={clearSelection} class="text-sm text-[#868685] hover:text-[#0e0f0c]">Deselect all</button>
+					</div>
+				</div>
+
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					<!-- Account replace -->
+					<label class="flex items-start gap-2">
+						<input type="checkbox" bind:checked={bulkAccountEnabled} class="mt-1.5 rounded-[4px]" />
+						<div class="flex-1 space-y-1">
+							<span class="text-xs font-medium text-[#454745]">Replace account</span>
+							<div class="flex items-center gap-1">
+								<select
+									bind:value={bulkFromAccount}
+									disabled={!bulkAccountEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkAccountEnabled ? '' : 'opacity-50'}"
+								>
+									<option value="">From...</option>
+									{#each accounts as acc}
+										<option value={acc}>{acc}</option>
+									{/each}
+								</select>
+								<span class="text-xs text-[#868685]">→</span>
+								<select
+									bind:value={bulkToAccount}
+									disabled={!bulkAccountEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkAccountEnabled ? '' : 'opacity-50'}"
+								>
+									<option value="">To...</option>
+									{#each accounts as acc}
+										<option value={acc}>{acc}</option>
+									{/each}
+								</select>
+							</div>
+						</div>
+					</label>
+
+					<!-- Date set -->
+					<label class="flex items-start gap-2">
+						<input type="checkbox" bind:checked={bulkDateEnabled} class="mt-1.5 rounded-[4px]" />
+						<div class="flex-1 space-y-1">
+							<span class="text-xs font-medium text-[#454745]">Set date</span>
+							<input
+								type="date"
+								bind:value={bulkDate}
+								disabled={!bulkDateEnabled}
+								class="w-full rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkDateEnabled ? '' : 'opacity-50'}"
+							/>
+						</div>
+					</label>
+
+					<!-- State set -->
+					<label class="flex items-start gap-2">
+						<input type="checkbox" bind:checked={bulkStateEnabled} class="mt-1.5 rounded-[4px]" />
+						<div class="flex-1 space-y-1">
+							<span class="text-xs font-medium text-[#454745]">Set state</span>
+							<select
+								bind:value={bulkState}
+								disabled={!bulkStateEnabled}
+								class="w-full rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkStateEnabled ? '' : 'opacity-50'}"
+							>
+								<option value="cleared">cleared</option>
+								<option value="pending">pending</option>
+								<option value="uncleared">uncleared</option>
+							</select>
+						</div>
+					</label>
+
+					<!-- Tags -->
+					<label class="flex items-start gap-2">
+						<input type="checkbox" class="mt-1.5 rounded-[4px]" checked={bulkTagsAddEnabled || bulkTagsRemoveEnabled} onchange={(e) => { const v = (e.target as HTMLInputElement).checked; bulkTagsAddEnabled = v; bulkTagsRemoveEnabled = v; }} />
+						<div class="flex-1 space-y-1">
+							<span class="text-xs font-medium text-[#454745]">Tags</span>
+							<div class="flex gap-1">
+								<input
+									type="text"
+									placeholder="Add: #tag1 #tag2"
+									bind:value={bulkTagsAdd}
+									disabled={!bulkTagsAddEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkTagsAddEnabled ? '' : 'opacity-50'}"
+								/>
+								<input
+									type="text"
+									placeholder="Remove: #tag"
+									bind:value={bulkTagsRemove}
+									disabled={!bulkTagsRemoveEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkTagsRemoveEnabled ? '' : 'opacity-50'}"
+								/>
+							</div>
+						</div>
+					</label>
+				</div>
+
+				<div class="flex gap-2">
+					<Button onclick={applyBulkEdit} disabled={bulkApplying}>
+						{#if bulkApplying}
+							Applying...
+						{:else}
+							Apply changes
+						{/if}
+					</Button>
+					<Button variant="secondary" onclick={clearSelection}>Cancel</Button>
+				</div>
+			</div>
+		{/if}
 
 		<div class="overflow-x-auto">
 			<table class="w-full text-sm">
 				<thead>
 					<tr class="border-b text-left text-[#868685]">
+						<th class="pb-2 w-8">
+							<input
+								type="checkbox"
+								checked={selectAllMode || allOnPageSelected}
+								onchange={toggleSelectAll}
+								class="rounded-[4px]"
+							/>
+						</th>
 						<th class="pb-2">Date</th>
 						<th class="pb-2">Payee</th>
 						<th class="pb-2 hidden sm:table-cell">Account</th>
+						<th class="pb-2 hidden sm:table-cell">Category</th>
 						<th class="pb-2 text-right">Amount</th>
 						<th class="pb-2 hidden sm:table-cell">State</th>
 						<th class="pb-2">Tags</th>
@@ -212,19 +492,25 @@
 				</thead>
 				<tbody>
 					{#each transactions as txn (txn.id)}
-						{@const expensePosting = txn.postings.find((p) => p.amount > 0)}
+						{@const expensePosting = txn.postings.find((p) => !p.account.startsWith('Assets:') && !p.account.startsWith('Liabilities:')) || txn.postings[0]}
+						{@const contraPosting = txn.postings.find((p) => p.account.startsWith('Assets:') || p.account.startsWith('Liabilities:')) || txn.postings[1]}
+						{@const isDebit = expensePosting.amount > 0}
 						{@const tags = getTags(txn)}
 						{@const isEditing = editingId === txn.id}
+						{@const isSelected = selectAllMode || selectedIds.has(txn.id)}
 
 						{#if isEditing}
 							<tr class="border-b border-[rgba(14,15,12,0.12)] bg-[#fafff5]">
+								<td class="py-2">
+									<input type="checkbox" disabled class="rounded-[4px] opacity-30" />
+								</td>
 								<td class="py-2">
 									<input type="date" bind:value={editDate} class="rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs w-28" />
 								</td>
 								<td class="py-2">
 									<input type="text" bind:value={editPayee} class="rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs w-40" />
 								</td>
-								<td class="py-2 hidden sm:table-cell" colspan="2">
+								<td class="py-2 hidden sm:table-cell" colspan="3">
 									<div class="space-y-1">
 										{#each editPostings as posting, i}
 											<div class="flex items-center gap-1">
@@ -268,17 +554,34 @@
 								</td>
 							</tr>
 						{:else}
-							<tr class="border-b border-[rgba(14,15,12,0.06)] hover:bg-[#fafff5]">
+							<tr class="border-b border-[rgba(14,15,12,0.06)] hover:bg-[#fafff5] {isSelected ? 'bg-[rgba(159,232,112,0.08)]' : ''}">
+								<td class="py-3">
+									<input
+										type="checkbox"
+										checked={isSelected}
+										onchange={() => toggleSelect(txn.id)}
+										class="rounded-[4px]"
+									/>
+								</td>
 								<td class="py-3">{txn.date}</td>
 								<td class="py-3 font-medium">
 									{txn.payee}
-									<span class="sm:hidden block text-xs text-[#868685]">{expensePosting?.account || '-'}</span>
+									<span class="sm:hidden block text-xs text-[#868685]">
+										<span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium {isDebit ? 'bg-[rgba(208,50,56,0.1)] text-[#d03238]' : 'bg-[rgba(5,77,40,0.1)] text-[#054d28]'}">{isDebit ? '↓' : '↑'}</span>
+										{formatAmount(Math.abs(expensePosting.amount))} · {shortName(expensePosting.account)} · {shortName(contraPosting?.account || '')}
+									</span>
 								</td>
-								<td class="py-3 text-[#454745] hidden sm:table-cell">{expensePosting?.account.replace('Expenses:', '') || '-'}</td>
+								<td class="py-3 text-[#454745] hidden sm:table-cell">
+									<span class="inline-flex items-center gap-1">
+										<span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium {isDebit ? 'bg-[rgba(208,50,56,0.1)] text-[#d03238]' : 'bg-[rgba(5,77,40,0.1)] text-[#054d28]'}">{isDebit ? '↓ Debit' : '↑ Credit'}</span>
+										<span class="text-xs">{isDebit ? 'from' : 'to'} {shortName(contraPosting?.account || '')}</span>
+									</span>
+								</td>
+								<td class="py-3 text-[#454745] hidden sm:table-cell">
+									<span class="text-xs">{shortName(expensePosting.account)}</span>
+								</td>
 								<td class="py-3 text-right font-medium">
-									{#if expensePosting}
-										{formatAmount(expensePosting.amount)}
-									{/if}
+									<span class="{isDebit ? '' : 'text-[#054d28]'}">{formatAmount(Math.abs(expensePosting.amount))}</span>
 								</td>
 								<td class="py-3 hidden sm:table-cell">
 									<Badge variant={getStateVariant(txn.state)}>
@@ -329,6 +632,17 @@
 					{/each}
 				</tbody>
 			</table>
+
+			{#if allOnPageSelected && !selectAllMode && total > transactions.length}
+				<div class="py-2 text-center">
+					<button
+						onclick={selectAllMatching}
+						class="text-sm text-[#054d28] font-medium hover:underline cursor-pointer"
+					>
+						Select all {total} transactions matching your filters
+					</button>
+				</div>
+			{/if}
 		</div>
 
 		{#if total > 50}

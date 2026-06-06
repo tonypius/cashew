@@ -28,6 +28,17 @@ function detectAutoTags(payee: string): string[] {
 	return autoTags;
 }
 
+
+	function validateBalance(txns: Transaction[]) {
+		const bad = txns.filter(t => t.postings.reduce((s, p) => s + p.amount, 0) !== 0);
+		if (bad.length > 0) {
+			console.error(`[import] ${bad.length} transaction(s) fail balance check:`);
+			for (const t of bad) {
+				const sum = t.postings.reduce((s, p) => s + p.amount, 0);
+				console.error(`  ${t.date} ${t.payee}: postings sum=${sum}`);
+			}
+		}
+	}
 // Step 1: Upload CSV and get raw preview (columns + sample rows)
 export const POST: RequestHandler = async ({ request }) => {
 	const formData = await request.formData();
@@ -231,6 +242,8 @@ export const PUT: RequestHandler = async ({ request }) => {
 				categorized++;
 				const autoTags = detectAutoTags(row.payee);
 				const allTags = [...new Set([...tags, ...autoTags])];
+				const expenseAmount = row.debit ? Math.abs(amount) : -Math.abs(amount);
+				const contraAmount = row.debit ? -Math.abs(amount) : Math.abs(amount);
 				matchedTxns.push({
 					id: 0,
 					date: row.date,
@@ -238,18 +251,16 @@ export const PUT: RequestHandler = async ({ request }) => {
 					state: 'cleared',
 					code: row.reference,
 					postings: [
-						{ account: matchedAccount, amount: Math.abs(amount), commodity: 'INR' },
-						{
-							account: account,
-							amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
-							commodity: 'INR'
-						}
+						{ account: matchedAccount, amount: expenseAmount, commodity: 'INR' },
+						{ account: account, amount: contraAmount, commodity: 'INR' }
 					],
 					metadata: allTags.length > 0 ? { tags: allTags } : undefined
 				});
 			} else {
 				const autoTags = detectAutoTags(row.payee);
 				const allTags = [...new Set([...tags, ...autoTags])];
+				const expenseAmount = row.debit ? Math.abs(amount) : -Math.abs(amount);
+				const contraAmount = row.debit ? -Math.abs(amount) : Math.abs(amount);
 				unmatchedTxns.push({
 					id: 0,
 					date: row.date,
@@ -257,16 +268,8 @@ export const PUT: RequestHandler = async ({ request }) => {
 					state: 'uncleared',
 					code: row.reference,
 					postings: [
-						{
-							account: 'Expenses:Uncategorized',
-							amount: Math.abs(amount),
-							commodity: 'INR'
-						},
-						{
-							account: account,
-							amount: row.debit ? -Math.abs(amount) : Math.abs(amount),
-							commodity: 'INR'
-						}
+						{ account: 'Expenses:Uncategorized', amount: expenseAmount, commodity: 'INR' },
+						{ account: account, amount: contraAmount, commodity: 'INR' }
 					],
 					metadata: allTags.length > 0 ? { tags: allTags } : undefined
 				});
@@ -307,6 +310,8 @@ export const PUT: RequestHandler = async ({ request }) => {
 			}
 		}
 
+		validateBalance([...matchedTxns, ...stillUnmatched]);
+
 		try {
 			createBackup('data/journal.ledger');
 			appendTransactions('data/journal.ledger', [...matchedTxns, ...stillUnmatched]);
@@ -319,6 +324,8 @@ export const PUT: RequestHandler = async ({ request }) => {
 	}
 
 	review = unmatchedTxns.length;
+
+	validateBalance([...matchedTxns, ...unmatchedTxns]);
 
 	try {
 		createBackup('data/journal.ledger');

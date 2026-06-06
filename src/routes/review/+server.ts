@@ -85,6 +85,60 @@ export const GET: RequestHandler = async ({ url }) => {
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json();
 
+	// Apply a saved rule pattern to all uncategorized transactions whose payee matches
+	if (body.action === 'apply-rule' && body.pattern && body.account) {
+		const { db } = getAppState();
+
+		// Find all uncategorized transactions whose payee matches the rule pattern
+		const allUncategorized = db.prepare(`
+			SELECT DISTINCT t.id, t.date, t.payee, t.state, t.code, t.metadata
+			FROM transactions t
+			JOIN postings p ON p.transaction_id = t.id
+			WHERE p.account = 'Expenses:Uncategorized'
+		`).all() as any[];
+
+		const regex = new RegExp(body.pattern, 'i');
+		const matchingRows = allUncategorized.filter(row => regex.test(row.payee));
+
+		if (matchingRows.length === 0) {
+			return json({ ok: true, updated: 0 });
+		}
+
+		// Process each matching transaction
+		for (const row of matchingRows) {
+			const postings = db.prepare(
+				'SELECT account, amount, commodity FROM postings WHERE transaction_id = ?'
+			).all(row.id) as any[];
+
+			const newPostings = postings.map((p: any) =>
+				p.account === 'Expenses:Uncategorized'
+					? { ...p, account: body.account }
+					: p
+			);
+
+			const rowMeta = row.metadata ? JSON.parse(row.metadata) : undefined;
+			const newTxn: Transaction = {
+				id: 0,
+				date: row.date,
+				payee: row.payee,
+				state: 'cleared',
+				code: row.code,
+				postings: newPostings,
+				metadata: rowMeta
+			};
+
+			db.prepare('DELETE FROM postings WHERE transaction_id = ?').run(row.id);
+			db.prepare('DELETE FROM transactions WHERE id = ?').run(row.id);
+			insertTransaction(db, newTxn, null);
+		}
+
+		createBackup('data/journal.ledger');
+		rebuildLedger('data/journal.ledger', exportAllTransactions(db));
+		rehydrateDb();
+
+		return json({ ok: true, updated: matchingRows.length });
+	}
+
 	// Bulk apply: categorize all uncategorized transactions for a payee
 	if (body.payee && body.account && !body.transactionId) {
 		const { db } = getAppState();
