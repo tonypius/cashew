@@ -22,15 +22,18 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, EC
   - Auto-syncs `categories.json` with all accounts after import
 
 ### AI Categorization (Ollama)
+- Two-stage pipeline: clean messy bank statement text → classify to real ledger accounts
+- Merchant name cleaning — fixes word splits, strips gateway clutter, expands abbreviations, drops location codes
+- Parallel workers — each transaction classified independently via `/api/generate` for maximum throughput
+- `num_predict: 45` circuit breaker prevents runaway output
 - Deterministic engine: `temperature: 0.0`, JSON schema guardrails, enum-locked categories
-- Batch classification — single API call for all unclassified transactions
-- Dynamic category enum from ledger accounts — model cannot hallucinate categories
-- Smart regex rule generation with Indian banking string awareness (UPI, IMPS, POS)
-- `keep_alive: 5m` for instant follow-up classifications
+- Dynamic category enum from ledger accounts — model picks from your real account hierarchy
+- Cleaned merchant name stored as payee, original raw text preserved in metadata (`rawPayee`)
 - Confidence threshold (configurable, default 80%) — auto-categorize above, review below
-- AI feedback loop — corrections logged as few-shot examples (last 20 injected into prompts)
+- AI feedback loop — corrections logged as few-shot examples injected into future prompts
 - Auto-rule promotion — 3+ accepted AI suggestions for same payee auto-generates permanent regex rule
 - Accuracy dashboard — total/accepted/corrected/auto-promoted stats
+- Recommended model: `qwen3.5:9b` (MoE architecture, 3B-speed with 9B reasoning)
 
 ### Categorization
 - Regex rule engine — pattern-to-account matching
@@ -216,7 +219,7 @@ npm install
 Install Ollama and pull the recommended model:
 
 ```bash
-ollama pull qwen2.5-coder:7b-instruct-q8_0
+ollama pull qwen3.5:9b
 ```
 
 Enable AI in Settings after starting the app. The model uses `temperature: 0.0` for deterministic classification and `keep_alive: 5m` for fast follow-up queries.

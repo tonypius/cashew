@@ -286,7 +286,7 @@ export const PUT: RequestHandler = async ({ request }) => {
 		const aiMap = new Map(
 			aiResults
 				.filter((r) => r.confidence >= settings.confidenceThreshold && r.account !== 'Expenses:Uncategorized')
-				.map((r) => [r.payee, { account: r.account, regexRule: r.regexRule }])
+				.map((r) => [r.payee, { account: r.account, cleanedMerchant: r.cleanedMerchant, regexRule: r.regexRule }])
 		);
 
 		const stillUnmatched: Transaction[] = [];
@@ -294,15 +294,22 @@ export const PUT: RequestHandler = async ({ request }) => {
 			const aiMatch = aiMap.get(txn.payee);
 			if (aiMatch) {
 				aiCategorized++;
+				const existingMeta = txn.metadata || {};
 				matchedTxns.push({
 					...txn,
+					payee: aiMatch.cleanedMerchant || txn.payee,
 					state: 'cleared',
 					code: txn.code ? `${txn.code} (ai)` : '(ai)',
 					postings: txn.postings.map((p) =>
 						p.account === 'Expenses:Uncategorized'
 							? { ...p, account: aiMatch.account }
 							: p
-					)
+					),
+					metadata: {
+						...existingMeta,
+						rawPayee: txn.payee,
+						tags: existingMeta.tags || []
+					}
 				});
 			} else {
 				review++;
