@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'fs';
+import { join, dirname } from 'path';
 import type { Transaction, Posting } from '$lib/types';
 
 interface ParsedTransaction extends Transaction {
@@ -24,15 +25,51 @@ function formatAmount(amount: number, commodity: string): string {
 	return `${commodity} ${amount < 0 ? '-' : ''}${formatted}`;
 }
 
-export function parseLedger(filePath: string): ParsedTransaction[] {
-	if (!existsSync(filePath)) return [];
+// --- Helpers for multi-file support ---
+
+function getMonthKey(date: string): string {
+	return date.substring(0, 7).replace('/', '-');
+}
+
+function getMonthFilePath(ledgerDir: string, monthKey: string): string {
+	return join(ledgerDir, `${monthKey}.ledger`);
+}
+
+function ensureLedgerDir(ledgerDir: string): void {
+	if (!existsSync(ledgerDir)) {
+		mkdirSync(ledgerDir, { recursive: true });
+	}
+}
+
+function writeIncludesFile(filePath: string, monthKeys: string[]): void {
+	const header = '; Cashew Journal\n';
+	const includes = monthKeys
+		.sort()
+		.map(key => `include ledger/${key}.ledger`)
+		.join('\n') + '\n';
+	writeFileSync(filePath, header + includes);
+}
+
+function collectExistingIncludes(filePath: string): Set<string> {
+	if (!existsSync(filePath)) return new Set();
 	const content = readFileSync(filePath, 'utf-8');
+	const keys = new Set<string>();
+	for (const line of content.split('\n')) {
+		const match = line.trim().match(/^include\s+ledger\/(\d{4}-\d{2})\.ledger$/);
+		if (match) keys.add(match[1]);
+	}
+	return keys;
+}
+
+// --- Single-file parser (extracted from old parseLedger) ---
+
+function parseLedgerContent(content: string, baseId: number): { transactions: ParsedTransaction[]; nextId: number } {
 	const lines = content.split('\n');
 	const transactions: ParsedTransaction[] = [];
 
 	let currentTxn: Partial<ParsedTransaction> | null = null;
 	let currentMetadata: Record<string, any> = {};
-	let id = 0;
+	let id = baseId;
 
 	for (const line of lines) {
 		const trimmed = line.trimEnd();
@@ -110,6 +147,45 @@ export function parseLedger(filePath: string): ParsedTransaction[] {
 		});
 	}
 
+	return { transactions, nextId: id };
+}
+
+// --- Public API ---
+
+export function parseLedger(filePath: string): ParsedTransaction[] {
+	if (!existsSync(filePath)) return [];
+	const content = readFileSync(filePath, 'utf-8');
+	const lines = content.split('\n');
+
+	// Detect include directives
+	const includePaths: string[] = [];
+	const dir = dirname(filePath);
+
+	for (const line of lines) {
+		const trimmed = line.trim();
+		if (trimmed.startsWith(';') || trimmed === '') continue;
+		const includeMatch = trimmed.match(/^include\s+(.+)$/);
+		if (includeMatch) {
+			includePaths.push(join(dir, includeMatch[1]));
+		}
+	}
+
+	if (includePaths.length > 0) {
+		// Multi-file mode: parse each included file
+		const allTransactions: ParsedTransaction[] = [];
+		let nextId = 0;
+		for (const incPath of includePaths) {
+			if (!existsSync(incPath)) continue;
+			const incContent = readFileSync(incPath, 'utf-8');
+			const { transactions, nextId: newNextId } = parseLedgerContent(incContent, nextId);
+			allTransactions.push(...transactions);
+			nextId = newNextId;
+		}
+		return allTransactions;
+	}
+
+	// Single-file mode (legacy / raw edit): parse directly
+	const { transactions } = parseLedgerContent(content, 0);
 	return transactions;
 }
 
@@ -133,12 +209,87 @@ export function formatTransaction(txn: Transaction): string {
 }
 
 export function appendTransactions(filePath: string, transactions: Transaction[]): void {
-	const content = '\n' + transactions.map(formatTransaction).join('\n');
-	appendFileSync(filePath, content);
+	const dir = dirname(filePath);
+	const ledgerDir = join(dir, 'ledger');
+
+	ensureLedgerDir(ledgerDir);
+
+	// Group new transactions by month
+	const grouped = new Map<string, Transaction[]>();
+	for (const txn of transactions) {
+		const key = getMonthKey(txn.date);
+		if (!grouped.has(key)) grouped.set(key, []);
+		grouped.get(key)!.push(txn);
+	}
+
+	// Collect existing includes to know which months are new
+	const existingIncludes = collectExistingIncludes(filePath);
+	const newMonthKeys: string[] = [];
+
+	for (const [key, txns] of grouped) {
+		const monthPath = getMonthFilePath(ledgerDir, key);
+
+		if (existsSync(monthPath)) {
+			// Append to existing month file
+			const content = '\n' + txns.map(formatTransaction).join('\n');
+			appendFileSync(monthPath, content);
+		} else {
+			// Create new month file
+			const body = txns.map(formatTransaction).join('\n');
+			writeFileSync(monthPath, body);
+		}
+
+		if (!existingIncludes.has(key)) {
+			newMonthKeys.push(key);
+		}
+	}
+
+	// If there are new months, rewrite the includes file
+	if (newMonthKeys.length > 0) {
+		const allKeys = [...existingIncludes, ...newMonthKeys];
+		writeIncludesFile(filePath, allKeys.sort());
+	}
 }
 
 export function rebuildLedger(filePath: string, transactions: Transaction[]): void {
-	const header = '; Cashew Journal\n; Rebuilt: ' + new Date().toISOString().slice(0, 10) + '\n\n';
-	const body = transactions.map(formatTransaction).join('\n');
-	writeFileSync(filePath, header + body);
+	const dir = dirname(filePath);
+	const ledgerDir = join(dir, 'ledger');
+
+	ensureLedgerDir(ledgerDir);
+
+	// Group transactions by YYYY-MM
+	const grouped = new Map<string, Transaction[]>();
+	for (const txn of transactions) {
+		const key = getMonthKey(txn.date);
+		if (!grouped.has(key)) grouped.set(key, []);
+		grouped.get(key)!.push(txn);
+	}
+
+	// Write each month file
+	const monthKeys: string[] = [];
+	for (const [key, txns] of grouped) {
+		monthKeys.push(key);
+		const monthPath = getMonthFilePath(ledgerDir, key);
+		const body = txns.map(formatTransaction).join('\n');
+		writeFileSync(monthPath, body);
+	}
+
+	// Remove orphaned month files (months that no longer have transactions)
+	if (existsSync(ledgerDir)) {
+		const existingFiles = readdirSync(ledgerDir).filter(f => f.endsWith('.ledger'));
+		for (const f of existingFiles) {
+			const key = f.replace('.ledger', '');
+			if (!grouped.has(key)) {
+				unlinkSync(join(ledgerDir, f));
+			}
+		}
+	}
+
+	// Rewrite journal.ledger with include directives
+	writeIncludesFile(filePath, monthKeys);
+}
+
+// Used by app-state.ts for one-time migration
+export function parseLedgerContentDirect(content: string): ParsedTransaction[] {
+	return parseLedgerContent(content, 0).transactions;
 }

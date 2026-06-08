@@ -73,8 +73,10 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 - Debit/credit indicators — each row shows direction (↓ Debit / ↑ Credit) with source/destination bank account
 - Category column showing expense/income account alongside the bank account
 - Bulk edit — select transactions (including "select all matching filters") and apply changes in one shot:
-  - Account find-and-replace (from → to)
+  - Replace category (expense/income account)
+  - Replace bank account (asset/liability account)
   - Set date, state, or tags
+  - Duplicate-account detection — flags transactions where both postings share the same account
 - Tag system — add `#tags` to transactions, stored in ledger metadata
 - Inline tag editing with `#tag` format
 - Manual entry form
@@ -94,8 +96,10 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 ### Advanced
 - Raw ledger viewer/editor — full-height monospace editor with parse warnings
 - Ledger CLI compatible `.ledger` file format (source of truth)
-- SQLite in-memory cache hydrated from ledger file
-- Automated backups before every write
+- Multi-file ledger — transactions split by year-month into `data/ledger/YYYY-MM.ledger`, main `journal.ledger` uses `include` directives
+- Auto-migration — single-file journals are automatically split on first startup
+- SQLite in-memory cache hydrated from ledger files
+- Automated backups before every write (directory-based, captures all month files)
 - Backup restore on write failure
 
 ### UI
@@ -113,7 +117,7 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 | CSV Parsing | PapaParse |
 | AI/LLM | Ollama (local REST API, structured JSON output, qwen2.5-coder) |
 | PDF Extraction | Docling + pypdf (Python subprocess) |
-| Source of Truth | Plain text `.ledger` files (Ledger CLI compatible) |
+| Source of Truth | Plain text `.ledger` files (Ledger CLI compatible, `include` directives) |
 | Language | TypeScript (frontend + backend), Python (PDF extraction) |
 
 ## Project Structure
@@ -172,13 +176,17 @@ cashew/
 │   ├── pdf-extract.py           # Docling PDF table extraction
 │   └── import-ledger.ts         # Legacy ledger migration tool
 ├── data/                        # Runtime data (gitignored)
-│   ├── journal.ledger           # Source of truth
+│   ├── journal.ledger           # Include directives (source of truth entry point)
+│   ├── ledger/                  # Monthly transaction files
+│   │   ├── 2025-11.ledger
+│   │   ├── 2025-12.ledger
+│   │   └── ...
 │   ├── rules.rules              # Regex rules
 │   ├── categories.json          # Category list
 │   ├── budgets.json             # Budget limits
 │   ├── settings.json            # AI config, PDF password
 │   ├── ai-corrections.json      # AI feedback loop data
-│   └── backups/                 # Auto-backups
+│   └── backups/                 # Auto-backups (directory-based)
 └── docs/
     ├── DESIGN.md                # Wise-inspired design system
     ├── phase2-roadmap.md        # Phase 2 (complete)
@@ -303,8 +311,8 @@ npm test
 
 1. **Import**: CSV/PDF → parse rows → duplicate check → preview → confirm
 2. **Categorize**: regex rules first → AI fallback (if enabled) → review queue for remainder
-3. **Store**: all writes go to `data/journal.ledger` (plain text) → SQLite rehydrated from file
-4. **Backup**: automatic backup to `data/backups/` before every write operation
+3. **Store**: all writes go to `data/ledger/YYYY-MM.ledger` files (plain text, split by month) → SQLite rehydrated via `include` directives in `data/journal.ledger`
+4. **Backup**: automatic backup to `data/backups/` before every write operation (captures all month files)
 5. **Feedback**: user corrections logged → injected as few-shot examples → auto-promote to rules at 3 accepts
 
 ### Amount Format
@@ -313,9 +321,14 @@ All amounts stored as paisa (INR * 100) to avoid floating point errors. Displaye
 
 ### Ledger Format
 
-Transactions stored in Ledger CLI compatible format:
+Transactions stored in Ledger CLI compatible format, split by month:
 
 ```
+; data/journal.ledger (entry point)
+include ledger/2026-03.ledger
+include ledger/2026-04.ledger
+
+; data/ledger/2026-04.ledger
 2026/04/01 * (NEFT123) SWIGGY ORDER #1234
     ; tags: #dining #monthly
     Expenses:Food:Dining            INR 450.00
@@ -339,6 +352,7 @@ Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius
 | Phase 3 | AI & Polish | Complete | Ollama v2 (deterministic), AI feedback loop, recurring detection, anomaly detection, dark mode, mobile responsive, tags |
 | Phase 4 | Analytics | Complete | Dashboard KPI cards, Analytics Lab with 6 tabs, Chart.js charts, financial year support, net worth forecasting |
 | Phase 5 | Analytics Revamp | Complete | Merged dashboard into 7-tab analytics, migrated Chart.js → ECharts, fixed net worth/emergency fund/savings rate calculations, added #refund/#reimbursement exclusion across all metrics, info tooltips on every widget, vendors tab |
+| Phase 6 | UX & Data | Complete | Category-aware bulk edit (replace category/bank account independently), multi-file ledger with month-based splitting, directory-based backups, duplicate-account detection |
 
 ## License
 
