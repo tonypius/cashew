@@ -2,6 +2,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import type { Transaction, Posting } from '$lib/types';
+	import { getAccountType } from '$lib/constants';
 
 	let transactions = $state<Transaction[]>([]);
 	let total = $state(0);
@@ -11,7 +12,7 @@
 	let dateFrom = $state('');
 	let dateTo = $state('');
 	let accountFilter = $state('');
-	let accounts = $state<string[]>([]);
+	let accounts = $state<{ name: string; type: string }[]>([]);
 
 	// Inline editing state
 	let editingId = $state<number | null>(null);
@@ -31,10 +32,13 @@
 	let bulkApplying = $state(false);
 	let bulkResult = $state<{ updated: number } | null>(null);
 
-	// Bulk edit fields
-	let bulkAccountEnabled = $state(false);
-	let bulkFromAccount = $state('');
-	let bulkToAccount = $state('');
+	// Bulk edit fields — split into category and bank account
+	let bulkCategoryEnabled = $state(false);
+	let bulkCategoryFrom = $state('');
+	let bulkCategoryTo = $state('');
+	let bulkBankEnabled = $state(false);
+	let bulkBankFrom = $state('');
+	let bulkBankTo = $state('');
 	let bulkDateEnabled = $state(false);
 	let bulkDate = $state('');
 	let bulkStateEnabled = $state(false);
@@ -50,6 +54,17 @@
 
 	let selectionCount = $derived(
 		selectAllMode ? total : selectedIds.size
+	);
+
+	// All accounts for To dropdowns (no type filtering — user can assign any account)
+
+	// Derived: all accounts from selected transactions' postings (for From dropdowns)
+	let selectedAccounts = $derived(
+		[...new Set(
+			transactions
+				.filter(t => selectedIds.has(t.id))
+				.flatMap(t => t.postings.map(p => p.account))
+		)].sort()
 	);
 
 	function toggleSelect(id: number) {
@@ -101,25 +116,6 @@
 		return input.trim().split(/\s+/).filter(Boolean).map(t => t.startsWith('#') ? t : '#' + t);
 	}
 
-	// Auto-populate bulkFromAccount from most common expense account in selection
-	function getMostCommonAccount(): string {
-		const counts: Record<string, number> = {};
-		for (const txn of transactions) {
-			if (!selectedIds.has(txn.id)) continue;
-			for (const p of txn.postings) {
-				if (p.amount > 0) {
-					counts[p.account] = (counts[p.account] || 0) + 1;
-				}
-			}
-		}
-		let best = '';
-		let bestCount = 0;
-		for (const [acc, count] of Object.entries(counts)) {
-			if (count > bestCount) { best = acc; bestCount = count; }
-		}
-		return best;
-	}
-
 	async function applyBulkEdit() {
 		bulkApplying = true;
 		bulkResult = null;
@@ -137,9 +133,12 @@
 			body.transactionIds = [...selectedIds];
 		}
 
-		// Mutations
-		if (bulkAccountEnabled && bulkFromAccount && bulkToAccount) {
-			body.accountReplace = { from: bulkFromAccount, to: bulkToAccount };
+		// Mutations — typed replace
+		if (bulkCategoryEnabled && bulkCategoryFrom && bulkCategoryTo) {
+			body.categoryReplace = { from: bulkCategoryFrom, to: bulkCategoryTo };
+		}
+		if (bulkBankEnabled && bulkBankFrom && bulkBankTo) {
+			body.bankReplace = { from: bulkBankFrom, to: bulkBankTo };
 		}
 		if (bulkDateEnabled && bulkDate) {
 			body.dateSet = bulkDate;
@@ -176,7 +175,12 @@
 		try {
 			const res = await fetch('/api/accounts');
 			const data = await res.json();
-			accounts = (data.accounts || data).map((a: any) => typeof a === 'string' ? a : a.name || a.account).sort();
+			accounts = (data.accounts || data)
+				.map((a: any) => typeof a === 'string'
+					? { name: a, type: getAccountType(a) }
+					: { name: a.name || a.account, type: a.type || getAccountType(a.name || a.account) }
+				)
+				.sort((a: any, b: any) => a.name.localeCompare(b.name));
 		} catch {
 			accounts = [];
 		}
@@ -335,7 +339,7 @@
 				>
 					<option value="">All accounts</option>
 					{#each accounts as acc}
-						<option value={acc}>{acc}</option>
+						<option value={acc.name}>{acc.name}</option>
 					{/each}
 				</select>
 				<Button variant="primary" onclick={loadTransactions}>Filter</Button>
@@ -368,31 +372,62 @@
 				</div>
 
 				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-					<!-- Account replace -->
+					<!-- Category replace -->
 					<label class="flex items-start gap-2">
-						<input type="checkbox" bind:checked={bulkAccountEnabled} class="mt-1.5 rounded-[4px]" />
+						<input type="checkbox" bind:checked={bulkCategoryEnabled} class="mt-1.5 rounded-[4px]" />
 						<div class="flex-1 space-y-1">
-							<span class="text-xs font-medium text-[#454745]">Replace account</span>
+							<span class="text-xs font-medium text-[#454745]">Replace category</span>
 							<div class="flex items-center gap-1">
 								<select
-									bind:value={bulkFromAccount}
-									disabled={!bulkAccountEnabled}
-									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkAccountEnabled ? '' : 'opacity-50'}"
+									bind:value={bulkCategoryFrom}
+									disabled={!bulkCategoryEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkCategoryEnabled ? '' : 'opacity-50'}"
 								>
 									<option value="">From...</option>
-									{#each accounts as acc}
+									{#each selectedAccounts as acc}
 										<option value={acc}>{acc}</option>
 									{/each}
 								</select>
 								<span class="text-xs text-[#868685]">→</span>
 								<select
-									bind:value={bulkToAccount}
-									disabled={!bulkAccountEnabled}
-									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkAccountEnabled ? '' : 'opacity-50'}"
+									bind:value={bulkCategoryTo}
+									disabled={!bulkCategoryEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkCategoryEnabled ? '' : 'opacity-50'}"
 								>
 									<option value="">To...</option>
 									{#each accounts as acc}
+										<option value={acc.name}>{acc.name}</option>
+									{/each}
+								</select>
+							</div>
+						</div>
+					</label>
+
+					<!-- Bank account replace -->
+					<label class="flex items-start gap-2">
+						<input type="checkbox" bind:checked={bulkBankEnabled} class="mt-1.5 rounded-[4px]" />
+						<div class="flex-1 space-y-1">
+							<span class="text-xs font-medium text-[#454745]">Replace bank account</span>
+							<div class="flex items-center gap-1">
+								<select
+									bind:value={bulkBankFrom}
+									disabled={!bulkBankEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkBankEnabled ? '' : 'opacity-50'}"
+								>
+									<option value="">From...</option>
+									{#each selectedAccounts as acc}
 										<option value={acc}>{acc}</option>
+									{/each}
+								</select>
+								<span class="text-xs text-[#868685]">→</span>
+								<select
+									bind:value={bulkBankTo}
+									disabled={!bulkBankEnabled}
+									class="flex-1 rounded-[6px] border border-[rgba(14,15,12,0.12)] px-2 py-1 text-xs {bulkBankEnabled ? '' : 'opacity-50'}"
+								>
+									<option value="">To...</option>
+									{#each accounts as acc}
+										<option value={acc.name}>{acc.name}</option>
 									{/each}
 								</select>
 							</div>
@@ -495,6 +530,7 @@
 						{@const expensePosting = txn.postings.find((p) => !p.account.startsWith('Assets:') && !p.account.startsWith('Liabilities:')) || txn.postings[0]}
 						{@const contraPosting = txn.postings.find((p) => p.account.startsWith('Assets:') || p.account.startsWith('Liabilities:')) || txn.postings[1]}
 						{@const isDebit = expensePosting.amount > 0}
+						{@const sameAccountBug = expensePosting && contraPosting && expensePosting.account === contraPosting.account}
 						{@const tags = getTags(txn)}
 						{@const isEditing = editingId === txn.id}
 						{@const isSelected = selectAllMode || selectedIds.has(txn.id)}
@@ -572,13 +608,21 @@
 									</span>
 								</td>
 								<td class="py-3 text-[#454745] hidden sm:table-cell">
-									<span class="inline-flex items-center gap-1">
-										<span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium {isDebit ? 'bg-[rgba(208,50,56,0.1)] text-[#d03238]' : 'bg-[rgba(5,77,40,0.1)] text-[#054d28]'}">{isDebit ? '↓ Debit' : '↑ Credit'}</span>
-										<span class="text-xs">{isDebit ? 'from' : 'to'} {shortName(contraPosting?.account || '')}</span>
-									</span>
+									{#if sameAccountBug}
+										<span class="text-xs text-[#868685] italic">{shortName(contraPosting?.account || '')} <span class="text-[10px] text-[#d03238]">(duplicate)</span></span>
+									{:else}
+										<span class="inline-flex items-center gap-1">
+											<span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium {isDebit ? 'bg-[rgba(208,50,56,0.1)] text-[#d03238]' : 'bg-[rgba(5,77,40,0.1)] text-[#054d28]'}">{isDebit ? '↓ Debit' : '↑ Credit'}</span>
+											<span class="text-xs">{isDebit ? 'from' : 'to'} {shortName(contraPosting?.account || '')}</span>
+										</span>
+									{/if}
 								</td>
 								<td class="py-3 text-[#454745] hidden sm:table-cell">
-									<span class="text-xs">{shortName(expensePosting.account)}</span>
+									{#if sameAccountBug}
+										<span class="text-xs text-[#868685] italic">--</span>
+									{:else}
+										<span class="text-xs">{shortName(expensePosting.account)}</span>
+									{/if}
 								</td>
 								<td class="py-3 text-right font-medium">
 									<span class="{isDebit ? '' : 'text-[#054d28]'}">{formatAmount(Math.abs(expensePosting.amount))}</span>

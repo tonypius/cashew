@@ -21,7 +21,7 @@ export const PUT: RequestHandler = async ({ request }) => {
 	}
 
 	// Validate at least one mutation
-	const hasMutation = body.accountReplace || body.dateSet || body.stateSet || body.tagsAdd?.length || body.tagsRemove?.length;
+	const hasMutation = body.categoryReplace || body.bankReplace || body.accountReplace || body.dateSet || body.stateSet || body.tagsAdd?.length || body.tagsRemove?.length;
 	if (!hasMutation) {
 		return json({ error: 'No changes specified' }, { status: 400 });
 	}
@@ -53,7 +53,29 @@ export const PUT: RequestHandler = async ({ request }) => {
 
 			let changed = false;
 
-			// Account replace
+			// Category replace — simple account name match
+			if (body.categoryReplace?.from && body.categoryReplace?.to) {
+				newPostings = newPostings.map((p: any) => {
+					if (p.account === body.categoryReplace.from) {
+						changed = true;
+						return { ...p, account: body.categoryReplace.to };
+					}
+					return p;
+				});
+			}
+
+			// Bank replace — simple account name match
+			if (body.bankReplace?.from && body.bankReplace?.to) {
+				newPostings = newPostings.map((p: any) => {
+					if (p.account === body.bankReplace.from) {
+						changed = true;
+						return { ...p, account: body.bankReplace.to };
+					}
+					return p;
+				});
+			}
+
+			// Account replace (generic fallback)
 			if (body.accountReplace?.from && body.accountReplace?.to) {
 				newPostings = newPostings.map((p: any) => {
 					if (p.account === body.accountReplace.from) {
