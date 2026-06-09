@@ -3,7 +3,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import { BANK_PROFILES } from '$lib/constants';
-	import type { ImportRow } from '$lib/types';
+	import type { ImportRow, PdfTemplate } from '$lib/types';
 
 	let file = $state<File | null>(null);
 	let profileName = $state(BANK_PROFILES[0].name);
@@ -13,6 +13,14 @@
 	let duplicates = $state(0);
 	let result = $state<{ categorized: number; aiCategorized: number; review: number } | null>(null);
 	let parseErrors = $state<{ row: number; message: string }[]>([]);
+
+	// PDF-specific state
+	let isPdf = $state(false);
+	let pdfPassword = $state('');
+	let pdfTemplates = $state<PdfTemplate[]>([]);
+	let selectedTemplateName = $state('');
+	let templateName = $state('');
+	let templateSaveMsg = $state('');
 
 	// Column mapping state
 	let csvColumns = $state<string[]>([]);
@@ -47,10 +55,17 @@
 		allAccounts.filter(a => a.startsWith('Assets:') || a.startsWith('Liabilities:')).sort()
 	);
 
-	// Update selected account when bank profile changes
+	// Update selected account and password when profile changes
 	$effect(() => {
-		const profile = BANK_PROFILES.find(p => p.name === profileName);
-		selectedAccount = profile?.account || 'Assets:Bank:Unknown';
+		if (isPdf) {
+			const tmpl = pdfTemplates.find(t => t.name === selectedTemplateName);
+			selectedAccount = tmpl?.account || 'Assets:Bank:Unknown';
+			pdfPassword = tmpl?.password || '';
+			customTags = tmpl?.tags || '';
+		} else {
+			const profile = BANK_PROFILES.find(p => p.name === profileName);
+			selectedAccount = profile?.account || 'Assets:Bank:Unknown';
+		}
 	});
 
 	async function loadAccounts() {
@@ -63,8 +78,26 @@
 		}
 	}
 
+	async function loadPdfTemplates() {
+		try {
+			const res = await fetch('/api/pdf-templates');
+			pdfTemplates = await res.json();
+		} catch {
+			pdfTemplates = [];
+		}
+	}
+
 	async function handleFile(f: File) {
 		file = f;
+		isPdf = f.name.toLowerCase().endsWith('.pdf');
+		if (isPdf) {
+			await loadPdfTemplates();
+			if (pdfTemplates.length > 0) {
+				selectedTemplateName = pdfTemplates[0].name;
+			} else {
+				selectedTemplateName = 'Custom';
+			}
+		}
 		await detectColumns();
 	}
 
@@ -75,14 +108,26 @@
 
 		const formData = new FormData();
 		formData.append('file', file);
-		formData.append('bankProfile', profileName);
+		if (isPdf) {
+			formData.append('bankProfile', selectedTemplateName);
+			if (pdfPassword) formData.append('password', pdfPassword);
+		} else {
+			formData.append('bankProfile', profileName);
+		}
 
 		const res = await fetch('/import', { method: 'POST', body: formData });
 		const data = await res.json();
 
+		if (data.error) {
+			parseErrors = [{ row: 0, message: data.error }];
+			importing = false;
+			return;
+		}
+
 		csvColumns = data.columns || [];
 		sampleRows = data.sampleRows || [];
 		totalRows = data.totalRows || 0;
+		isPdf = data.isPdf || isPdf;
 
 		if (data.autoMapping) {
 			columnMapping = { ...columnMapping, ...data.autoMapping };
@@ -98,12 +143,25 @@
 		parseErrors = [];
 		const formData = new FormData();
 		formData.append('file', file);
-		formData.append('bankProfile', profileName);
+		if (isPdf) {
+			formData.append('bankProfile', selectedTemplateName);
+			formData.append('account', selectedAccount);
+			if (pdfPassword) formData.append('password', pdfPassword);
+		} else {
+			formData.append('bankProfile', profileName);
+			formData.append('account', selectedAccount);
+		}
 		formData.append('mapping', JSON.stringify(columnMapping));
-		formData.append('account', selectedAccount);
 
 		const res = await fetch('/import', { method: 'POST', body: formData });
 		const data = await res.json();
+
+		if (data.error) {
+			parseErrors = [{ row: 0, message: data.error }];
+			importing = false;
+			return;
+		}
+
 		transactions = data.transactions || [];
 		duplicates = data.duplicates || 0;
 		parseErrors = data.errors || [];
@@ -113,10 +171,11 @@
 
 	async function confirmImport() {
 		importing = true;
+		const profileForImport = isPdf ? selectedTemplateName : profileName;
 		const res = await fetch('/import', {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ transactions, profileName, account: selectedAccount, tags: customTags })
+			body: JSON.stringify({ transactions, profileName: profileForImport, account: selectedAccount, tags: customTags })
 		});
 		const data = await res.json();
 
@@ -131,6 +190,48 @@
 		importing = false;
 	}
 
+	async function saveAsTemplate() {
+		const colIndex = (colName: string) => {
+			const idx = csvColumns.indexOf(colName);
+			return idx >= 0 ? idx : -1;
+		};
+
+		const template: PdfTemplate = {
+			name: templateName.trim() || 'Untitled Template',
+			password: pdfPassword,
+			account: selectedAccount,
+			columnMapping: {
+				date: colIndex(columnMapping.date),
+				description: colIndex(columnMapping.description),
+				debit: colIndex(columnMapping.debit),
+				credit: colIndex(columnMapping.credit),
+				reference: colIndex(columnMapping.reference),
+			},
+			dateFormat: 'dd/MM/yyyy',
+			skipRows: 0,
+			tags: customTags
+		};
+
+		try {
+			const res = await fetch('/api/pdf-templates', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(template)
+			});
+			const data = await res.json();
+			if (data.error) {
+				templateSaveMsg = data.error;
+			} else {
+				templateSaveMsg = 'Template saved!';
+				await loadPdfTemplates();
+				selectedTemplateName = template.name;
+			}
+		} catch {
+			templateSaveMsg = 'Failed to save template';
+		}
+		setTimeout(() => { templateSaveMsg = ''; }, 3000);
+	}
+
 	function reset() {
 		file = null;
 		transactions = [];
@@ -140,6 +241,9 @@
 		csvColumns = [];
 		sampleRows = [];
 		columnMapping = { date: '', description: '', debit: '', credit: '', amount: '', reference: '' };
+		isPdf = false;
+		pdfPassword = '';
+		templateSaveMsg = '';
 		step = 'upload';
 	}
 
@@ -167,19 +271,48 @@
 	{#if step === 'upload'}
 		<Card>
 			<div class="space-y-4">
-				<div>
-					<label for="bank-profile" class="text-sm font-medium text-[#454745]">Bank Profile</label>
-					<p class="text-xs text-[#868685] mb-1">Pre-configured column mappings for common bank statements</p>
-					<select
-						id="bank-profile"
-						bind:value={profileName}
-						class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2"
-					>
-						{#each BANK_PROFILES as profile}
-							<option value={profile.name}>{profile.name}</option>
-						{/each}
-					</select>
-				</div>
+				{#if isPdf}
+					<div>
+						<label for="pdf-template" class="text-sm font-medium text-[#454745]">PDF Template</label>
+						<p class="text-xs text-[#868685] mb-1">Saved column mappings for known bank statement formats</p>
+						<select
+							id="pdf-template"
+							bind:value={selectedTemplateName}
+							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2"
+						>
+							{#each pdfTemplates as tmpl}
+								<option value={tmpl.name}>{tmpl.name}</option>
+							{/each}
+							<option value="Custom">Custom</option>
+						</select>
+					</div>
+
+					<div>
+						<label for="pdf-password" class="text-sm font-medium text-[#454745]">PDF Password</label>
+						<p class="text-xs text-[#868685] mb-1">Leave empty if the PDF is not password-protected</p>
+						<input
+							id="pdf-password"
+							type="password"
+							bind:value={pdfPassword}
+							placeholder="Optional"
+							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2 text-sm"
+						/>
+					</div>
+				{:else}
+					<div>
+						<label for="bank-profile" class="text-sm font-medium text-[#454745]">Bank Profile</label>
+						<p class="text-xs text-[#868685] mb-1">Pre-configured column mappings for common bank statements</p>
+						<select
+							id="bank-profile"
+							bind:value={profileName}
+							class="mt-1 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-2"
+						>
+							{#each BANK_PROFILES as profile}
+								<option value={profile.name}>{profile.name}</option>
+							{/each}
+						</select>
+					</div>
+				{/if}
 
 				<div>
 					<label for="contra-account" class="text-sm font-medium text-[#454745]">Contra Account</label>
@@ -211,9 +344,16 @@
 				</div>
 
 				<Dropzone ondrop={handleFile} />
-				<p class="text-xs text-[#868685] mt-1">Accepts CSV files (PDF support coming soon)</p>
+				<p class="text-xs text-[#868685] mt-1">Accepts CSV and PDF files</p>
 				{#if importing}
 					<p class="text-sm text-[#868685]">Reading file...</p>
+				{/if}
+				{#if parseErrors.length > 0 && step === 'upload'}
+					<div class="bg-red-50 rounded-[10px] px-4 py-2 mt-2">
+						{#each parseErrors as err}
+							<p class="text-sm text-red-700">{err.message}</p>
+						{/each}
+					</div>
 				{/if}
 			</div>
 		</Card>
@@ -281,8 +421,35 @@
 				>
 					Parse Transactions ({totalRows} rows)
 				</Button>
+				{#if isPdf}
+					<Button variant="secondary" onclick={() => { templateName = selectedTemplateName === 'Custom' ? '' : selectedTemplateName; }}>
+						Save as Template
+					</Button>
+				{/if}
 				<Button variant="secondary" onclick={reset}>Cancel</Button>
 			</div>
+
+			{#if isPdf}
+				<div class="mt-4 p-4 border rounded-[10px] bg-[#f5f5f3] space-y-3">
+					<h3 class="text-sm font-medium text-[#454745]">Save Column Mapping as Template</h3>
+					<div class="flex gap-2 items-end">
+						<div class="flex-1">
+							<label for="template-name" class="text-xs text-[#868685]">Template Name</label>
+							<input
+								id="template-name"
+								type="text"
+								bind:value={templateName}
+								placeholder="My Bank Statement"
+								class="mt-0.5 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-1.5 text-sm"
+							/>
+						</div>
+						<Button onclick={saveAsTemplate} disabled={!templateName.trim()}>Save</Button>
+					</div>
+					{#if templateSaveMsg}
+						<p class="text-xs {templateSaveMsg.includes('saved') ? 'text-[#054d28]' : 'text-red-700'}">{templateSaveMsg}</p>
+					{/if}
+				</div>
+			{/if}
 		</Card>
 	{:else if step === 'preview'}
 		<Card title="Preview">
