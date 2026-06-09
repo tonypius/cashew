@@ -10,6 +10,8 @@ import { BANK_PROFILES } from '$lib/constants';
 import { classifyTransactions, loadSettings, saveCorrection } from '$lib/server/ollama';
 import type { Transaction, ImportRow } from '$lib/types';
 import Papa from 'papaparse';
+import { extractPdfTable } from '$lib/server/pdf-extract';
+import { loadTemplates } from '$lib/server/pdf-templates';
 
 
 
@@ -51,6 +53,173 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: 'Missing file' }, { status: 400 });
 	}
 
+	const fileName = file.name.toLowerCase();
+	const isPdf = fileName.endsWith('.pdf');
+	const pdfPassword = formData.get('password') as string | null;
+
+	// ===== PDF PATH =====
+	if (isPdf) {
+		const buffer = Buffer.from(await file.arrayBuffer());
+		const extractResult = await extractPdfTable(buffer, pdfPassword || undefined);
+
+		if (extractResult.error) {
+			return json({ error: extractResult.error }, { status: 400 });
+		}
+
+		// No mapping — return preview
+		if (!mappingRaw) {
+			const sampleRows = extractResult.rows.slice(0, 5).map(row => {
+				const obj: Record<string, string> = {};
+				extractResult.columns.forEach((col, i) => {
+					obj[col] = row[i] || '';
+				});
+				return obj;
+			});
+
+			// Auto-detect mapping from PDF template
+			let autoMapping: Record<string, string> | null = null;
+			if (profileName) {
+				const templates = loadTemplates();
+				const template = templates.find(t => t.name === profileName);
+				if (template) {
+					autoMapping = {};
+					const mappingEntries: [string, number][] = [
+						['date', template.columnMapping.date],
+						['description', template.columnMapping.description],
+						['debit', template.columnMapping.debit],
+						['credit', template.columnMapping.credit],
+						['reference', template.columnMapping.reference],
+					];
+					for (const [field, idx] of mappingEntries) {
+						if (idx >= 0 && idx < extractResult.columns.length) {
+							autoMapping[field] = extractResult.columns[idx];
+						}
+					}
+				}
+			}
+
+			return json({
+				columns: extractResult.columns,
+				sampleRows,
+				autoMapping,
+				totalRows: extractResult.totalRows,
+				isPdf: true
+			});
+		}
+
+		// Mapping provided — parse into ImportRow[]
+		const mapping = JSON.parse(mappingRaw) as Record<string, string>;
+		const templates = loadTemplates();
+		const template = templates.find(t => t.name === profileName);
+		const account = accountOverride || template?.account || 'Assets:Bank:Unknown';
+
+		const toPaisa = (v: string | undefined) => {
+			if (!v || v.trim() === '') return undefined;
+			const num = parseFloat(v.replace(/,/g, ''));
+			return isNaN(num) ? undefined : Math.round(num * 100);
+		};
+
+		const errors: { row: number; message: string }[] = [];
+		const transactions: ImportRow[] = [];
+
+		// Build column name → index lookup
+		const colIndex = new Map(extractResult.columns.map((col, i) => [col, i]));
+
+		extractResult.rows.forEach((row, idx) => {
+			try {
+				const dateRaw = mapping.date ? row[colIndex.get(mapping.date) ?? -1]?.trim() : undefined;
+				const payee = mapping.description ? row[colIndex.get(mapping.description) ?? -1]?.trim() : undefined;
+
+				if (!dateRaw || !payee) {
+					if (dateRaw || payee) {
+						errors.push({ row: idx + 1, message: 'Missing date or description' });
+					}
+					return;
+				}
+
+				// Parse date — same logic as CSV path
+				const MONTHS: Record<string, string> = {
+					jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+					jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+				};
+				let date = dateRaw;
+				if (/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+					date = dateRaw;
+				} else {
+					const parts = dateRaw.split(/[\/\-\.]/);
+					if (parts.length === 3) {
+						const [p0, p1, p2] = parts;
+						if (p2.length === 4) {
+							const mm = MONTHS[p1.toLowerCase().substring(0, 3)] || p1.padStart(2, '0');
+							date = `${p2}-${mm}-${p0.padStart(2, '0')}`;
+						} else if (p0.length === 4) {
+							date = `${p0}-${p1.padStart(2, '0')}-${p2.padStart(2, '0')}`;
+						}
+					}
+				}
+
+				let debit = toPaisa(mapping.debit ? row[colIndex.get(mapping.debit) ?? -1] : undefined);
+				let credit = toPaisa(mapping.credit ? row[colIndex.get(mapping.credit) ?? -1] : undefined);
+
+				// Single amount column: positive = credit, negative = debit
+				if (!debit && !credit && mapping.amount) {
+					const amountVal = toPaisa(row[colIndex.get(mapping.amount) ?? -1]);
+					if (amountVal != null) {
+						if (amountVal < 0) {
+							debit = Math.abs(amountVal);
+						} else {
+							credit = amountVal;
+						}
+					}
+				}
+
+				if (!debit && !credit) {
+					errors.push({ row: idx + 1, message: 'No amount found' });
+					return;
+				}
+
+				// Build raw object from row
+				const raw: Record<string, string> = {};
+				extractResult.columns.forEach((col, i) => {
+					raw[col] = row[i] || '';
+				});
+
+				transactions.push({
+					date,
+					payee,
+					debit,
+					credit,
+					reference: mapping.reference ? row[colIndex.get(mapping.reference) ?? -1]?.trim() : undefined,
+					raw
+				});
+			} catch (e) {
+				errors.push({ row: idx + 1, message: String(e) });
+			}
+		});
+
+		// Duplicate detection (same as CSV)
+		const { db } = getAppState();
+		const existingHashes = new Set(
+			(db.prepare('SELECT hash FROM transactions WHERE hash IS NOT NULL').all() as any[]).map(
+				(r) => r.hash
+			)
+		);
+
+		const newTransactions = transactions.filter((row) => {
+			const amount = row.debit || row.credit || 0;
+			const hash = computeHash(row.date, amount, row.payee, account);
+			return !existingHashes.has(hash);
+		});
+
+		return json({
+			transactions: newTransactions,
+			duplicates: transactions.length - newTransactions.length,
+			errors: errors.length > 0 ? errors : undefined,
+			profile: profileName
+		});
+	}
+
+	// ===== CSV PATH (existing, unchanged) =====
 	const csvContent = await file.text();
 
 	// If no mapping provided, return raw column preview
