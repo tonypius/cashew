@@ -1,4 +1,4 @@
-import pdf from 'pdf-parse';
+import { PDFParse } from 'pdf-parse';
 
 export interface PdfExtractResult {
 	columns: string[];
@@ -17,10 +17,14 @@ export async function extractPdfTable(
 ): Promise<PdfExtractResult> {
 	let pdfText: string;
 	try {
-		const options: Record<string, string> = {};
-		if (password) options.password = password;
-		const data = await pdf(buffer, options);
-		pdfText = data.text;
+		const parser = new PDFParse({
+			data: new Uint8Array(buffer),
+			password: password || '',
+			verbosity: 0
+		});
+		const textResult = await parser.getText();
+		pdfText = textResult.text;
+		await parser.destroy();
 	} catch (e: any) {
 		const msg = String(e?.message || e);
 		if (msg.includes('password') || msg.includes('encrypted') || msg.includes('Password')) {

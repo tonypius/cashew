@@ -543,7 +543,7 @@
 			<div class="space-y-2">
 				<p class="text-[#054d28]">{result?.categorized || 0} transactions categorized by rules</p>
 				{#if (result?.aiCategorized || 0) > 0}
-					<p class="text-[#054d28]">{result.aiCategorized} transactions categorized by AI</p>
+					<p class="text-[#054d28]">{result!.aiCategorized} transactions categorized by AI</p>
 				{/if}
 				<p class="text-[#856404]">{result?.review || 0} transactions need review</p>
 			</div>
