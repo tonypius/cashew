@@ -66,3 +66,19 @@ export interface StatsResult {
 	uncategorized: number;
 	dateRange: { from: string | null; to: string | null };
 }
+
+export interface PdfTemplate {
+	name: string;
+	password: string;
+	account: string;
+	columnMapping: {
+		date: number;
+		description: number;
+		debit: number;
+		credit: number;
+		reference: number;
+	};
+	dateFormat: string;
+	skipRows: number;
+	tags: string;
+}
