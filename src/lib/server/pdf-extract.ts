@@ -40,17 +40,33 @@ export async function extractPdfTable(
 		.filter(Boolean);
 
 	// Detect transaction rows: lines starting with a date pattern
-	// Supports: DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, DD/MM/YY, DD-Mon-YYYY
-	const datePattern = /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/;
+	// Supports: DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, DD/MM/YY
+	// Also: DD Mon YY, DD Mon YYYY (e.g. "07 Jan 26", "27 Dec 2025")
+	const datePattern = /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|^\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}/;
+
+	// Regex to extract structured fields from a single-space transaction line
+	// Captures: date, description, amount, optional debit/credit indicator
+	const structuredPattern = /^(\d{1,2}[\s\/\-.]\d{1,2}[\s\/\-.]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})\s+(.+?)\s+([\d,]+\.\d{2})\s*([CcDd][Rr]?)?\s*$/;
 
 	const rows: string[][] = [];
 	for (const line of lines) {
-		if (datePattern.test(line)) {
-			// Split by 2+ consecutive spaces (preserves single-space description text)
-			const cols = line.split(/\s{2,}/).map(c => c.trim()).filter(Boolean);
-			if (cols.length >= 2) {
-				rows.push(cols);
-			}
+		if (!datePattern.test(line)) continue;
+
+		// First try splitting by 2+ consecutive spaces (well-formatted PDFs)
+		const spacedCols = line.split(/\s{2,}/).map(c => c.trim()).filter(Boolean);
+		if (spacedCols.length >= 3) {
+			rows.push(spacedCols);
+			continue;
+		}
+
+		// Fall back to structured regex extraction (single-space PDFs)
+		const match = line.match(structuredPattern);
+		if (match) {
+			const date = match[1].trim();
+			const description = match[2].trim();
+			const amount = match[3].trim();
+			const indicator = match[4]?.trim() || '';
+			rows.push(indicator ? [date, description, amount, indicator] : [date, description, amount]);
 		}
 	}
 
