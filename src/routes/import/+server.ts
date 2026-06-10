@@ -30,6 +30,36 @@ function detectAutoTags(payee: string): string[] {
 	return autoTags;
 }
 
+function parseDate(dateRaw: string): string {
+	const MONTHS: Record<string, string> = {
+		jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+		jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+	};
+	if (/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) return dateRaw;
+
+	// Try delimiter-based: DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, YYYY/MM/DD
+	const parts = dateRaw.split(/[\/\-\.]/);
+	if (parts.length === 3) {
+		const [p0, p1, p2] = parts;
+		if (p2.length === 4) {
+			const mm = MONTHS[p1.toLowerCase().substring(0, 3)] || p1.padStart(2, '0');
+			return `${p2}-${mm}-${p0.padStart(2, '0')}`;
+		} else if (p0.length === 4) {
+			return `${p0}-${p1.padStart(2, '0')}-${p2.padStart(2, '0')}`;
+		}
+	}
+
+	// Try space-delimited: "DD Mon YY" or "DD Mon YYYY"
+	const spaceParts = dateRaw.split(/\s+/);
+	if (spaceParts.length === 3) {
+		const [d, mon, y] = spaceParts;
+		const mm = MONTHS[mon.toLowerCase().substring(0, 3)];
+		const fullYear = y.length === 2 ? `20${y}` : y;
+		if (mm) return `${fullYear}-${mm}-${d.padStart(2, '0')}`;
+	}
+
+	return dateRaw;
+}
 
 	function validateBalance(txns: Transaction[]) {
 		const bad = txns.filter(t => t.postings.reduce((s, p) => s + p.amount, 0) !== 0);
@@ -137,26 +167,7 @@ export const POST: RequestHandler = async ({ request }) => {
 					return;
 				}
 
-				// Parse date — same logic as CSV path
-				const MONTHS: Record<string, string> = {
-					jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
-					jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
-				};
-				let date = dateRaw;
-				if (/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
-					date = dateRaw;
-				} else {
-					const parts = dateRaw.split(/[\/\-\.]/);
-					if (parts.length === 3) {
-						const [p0, p1, p2] = parts;
-						if (p2.length === 4) {
-							const mm = MONTHS[p1.toLowerCase().substring(0, 3)] || p1.padStart(2, '0');
-							date = `${p2}-${mm}-${p0.padStart(2, '0')}`;
-						} else if (p0.length === 4) {
-							date = `${p0}-${p1.padStart(2, '0')}-${p2.padStart(2, '0')}`;
-						}
-					}
-				}
+				const date = parseDate(dateRaw);
 
 				let debit = toPaisa(mapping.debit ? row[colIndex.get(mapping.debit) ?? -1] : undefined);
 				let credit = toPaisa(mapping.credit ? row[colIndex.get(mapping.credit) ?? -1] : undefined);
@@ -297,28 +308,7 @@ export const POST: RequestHandler = async ({ request }) => {
 				return;
 			}
 
-				// Parse date: handle DD/MM/YYYY, DD/Mon/YYYY, YYYY-MM-DD, YYYY/MM/DD
-				const MONTHS: Record<string, string> = {
-					jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
-					jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
-				};
-				let date = dateRaw;
-				if (/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
-					date = dateRaw;
-				} else {
-					const parts = dateRaw.split(/[\/\-]/);
-					if (parts.length === 3) {
-						const [p0, p1, p2] = parts;
-						if (p2.length === 4) {
-							// DD/MM/YYYY or DD/Mon/YYYY
-							const mm = MONTHS[p1.toLowerCase().substring(0, 3)] || p1.padStart(2, '0');
-							date = `${p2}-${mm}-${p0.padStart(2, '0')}`;
-						} else if (p0.length === 4) {
-							// YYYY/MM/DD or YYYY-MM-DD
-							date = `${p0}-${p1.padStart(2, '0')}-${p2.padStart(2, '0')}`;
-						}
-					}
-				}
+			const date = parseDate(dateRaw);
 
 			let debit = toPaisa(mapping.debit ? row[mapping.debit] : undefined);
 			let credit = toPaisa(mapping.credit ? row[mapping.credit] : undefined);
