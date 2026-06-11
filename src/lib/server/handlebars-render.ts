@@ -84,8 +84,8 @@ export function renderTemplate(
 export function parseRenderedOutput(
 	output: string,
 	toPaisa: (v: string) => number | undefined
-): { date: string; payee: string; debit?: number; credit?: number; raw: Record<string, string> }[] {
-	const transactions: { date: string; payee: string; debit?: number; credit?: number; raw: Record<string, string> }[] = [];
+): { date: string; payee: string; debit?: number; credit?: number; reference?: string; raw: Record<string, string> }[] {
+	const transactions: { date: string; payee: string; debit?: number; credit?: number; reference?: string; raw: Record<string, string> }[] = [];
 	const blocks = output.split(/\n\s*\n/);
 
 	for (const block of blocks) {

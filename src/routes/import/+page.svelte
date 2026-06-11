@@ -47,6 +47,9 @@
 	let allAccounts = $state<string[]>([]);
 	let selectedAccount = $state(BANK_PROFILES[0].account);
 	let customTags = $state('');
+
+	// Template placeholder (can't have {{}} in Svelte attribute directly)
+	const templatePlaceholder = '{{#if (isDate ROW.A)}}\n  {{date ROW.A}} {{trim ROW.B}}\n    Expenses:Uncategorized    {{amount ROW.C}} INR\n    Assets:Bank:Account\n{{/if}}';
 	let importStage = $state('');
 
 	const fieldLabels: Record<string, string> = {
@@ -357,7 +360,7 @@
 							<option value={acc}>{acc}</option>
 						{/each}
 						{#if !contraAccounts.includes(selectedAccount)}
-							<option value={selectedAccount} selected>{selectedAccount}</option>
+							<option value=Assets:Bank:Account selected>{selectedAccount}</option>
 						{/if}
 					</select>
 				</div>
@@ -443,11 +446,7 @@
 						bind:value={templateSource}
 						rows="12"
 						class="w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-3 text-sm font-mono bg-[#fafafa] resize-y"
-						placeholder="{{#if (isDate ROW.A)}}
-{{date ROW.A}} {{trim ROW.B}}
-    Expenses:Uncategorized    {{amount ROW.C}} INR
-    {selectedAccount}
-{{/if}}"
+						placeholder={templatePlaceholder}
 					></textarea>
 				</div>
 
@@ -600,7 +599,7 @@
 			{/if}
 
 			<div class="flex flex-wrap gap-4 text-sm text-[#454745] mb-4">
-				<span>Account: <strong>{selectedAccount}</strong></span>
+				<span>Account: <strong>Assets:Bank:Account</strong></span>
 				{#if parsedTags().length > 0}
 					<span>Tags:
 						{#each parsedTags() as tag}
