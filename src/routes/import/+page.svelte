@@ -21,6 +21,7 @@
 	let selectedTemplateName = $state('');
 	let templateName = $state('');
 	let templateSaveMsg = $state('');
+	let rowFilter = $state('');
 
 	// Column mapping state
 	let csvColumns = $state<string[]>([]);
@@ -62,6 +63,7 @@
 			selectedAccount = tmpl?.account || 'Assets:Bank:Unknown';
 			pdfPassword = tmpl?.password || '';
 			customTags = tmpl?.tags || '';
+			rowFilter = tmpl?.rowFilter || '';
 		} else {
 			const profile = BANK_PROFILES.find(p => p.name === profileName);
 			selectedAccount = profile?.account || 'Assets:Bank:Unknown';
@@ -191,24 +193,21 @@
 	}
 
 	async function saveAsTemplate() {
-		const colIndex = (colName: string) => {
-			const idx = csvColumns.indexOf(colName);
-			return idx >= 0 ? idx : -1;
-		};
-
 		const template: PdfTemplate = {
 			name: templateName.trim() || 'Untitled Template',
 			password: pdfPassword,
 			account: selectedAccount,
 			columnMapping: {
-				date: colIndex(columnMapping.date),
-				description: colIndex(columnMapping.description),
-				debit: colIndex(columnMapping.debit),
-				credit: colIndex(columnMapping.credit),
-				reference: colIndex(columnMapping.reference),
+				date: columnMapping.date || '',
+				description: columnMapping.description || '',
+				debit: columnMapping.debit || '',
+				credit: columnMapping.credit || '',
+				amount: columnMapping.amount || '',
+				reference: columnMapping.reference || '',
 			},
 			dateFormat: 'dd/MM/yyyy',
 			skipRows: 0,
+			rowFilter: rowFilter,
 			tags: customTags
 		};
 
@@ -244,6 +243,7 @@
 		isPdf = false;
 		pdfPassword = '';
 		templateSaveMsg = '';
+		rowFilter = '';
 		step = 'upload';
 	}
 
@@ -444,6 +444,17 @@
 							/>
 						</div>
 						<Button onclick={saveAsTemplate} disabled={!templateName.trim()}>Save</Button>
+					</div>
+					<div>
+						<label for="row-filter" class="text-xs text-[#868685]">Row Filter (regex)</label>
+						<p class="text-xs text-[#868685]">Only include rows matching this pattern. Leave empty to include all.</p>
+						<input
+							id="row-filter"
+							type="text"
+							bind:value={rowFilter}
+							placeholder="^[0-9]+ "
+							class="mt-0.5 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-1.5 text-sm font-mono"
+						/>
 					</div>
 					{#if templateSaveMsg}
 						<p class="text-xs {templateSaveMsg.includes('saved') ? 'text-[#054d28]' : 'text-red-700'}">{templateSaveMsg}</p>
