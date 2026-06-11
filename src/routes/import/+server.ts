@@ -12,6 +12,7 @@ import type { Transaction, ImportRow } from '$lib/types';
 import Papa from 'papaparse';
 import { extractPdfTable } from '$lib/server/pdf-extract';
 import { loadTemplates } from '$lib/server/pdf-templates';
+import { renderTemplate, parseRenderedOutput } from '$lib/server/handlebars-render';
 
 
 
@@ -61,53 +62,6 @@ function parseDate(dateRaw: string): string {
 	return dateRaw;
 }
 
-/**
- * Convert a spreadsheet-style column label to a 0-based index.
- * "A" → 0, "B" → 1, "Z" → 25, "AA" → 26
- */
-function columnLabelToIndex(label: string): number {
-	let index = 0;
-	for (let i = 0; i < label.length; i++) {
-		index = index * 26 + (label.charCodeAt(i) - 64);
-	}
-	return index - 1;
-}
-
-/**
- * Resolve a column mapping value to start and end indices.
- * Single column: "A" → { start: 0, end: 0 }
- * Range: "B-E" → { start: 1, end: 4 }
- * Empty: "" → { start: -1, end: -1 }
- */
-function resolveColumnRange(mapping: string): { start: number; end: number } {
-	if (!mapping || mapping.trim() === '') return { start: -1, end: -1 };
-	const parts = mapping.split('-');
-	if (parts.length === 1) {
-		const idx = columnLabelToIndex(parts[0].trim().toUpperCase());
-		return { start: idx, end: idx };
-	}
-	return {
-		start: columnLabelToIndex(parts[0].trim().toUpperCase()),
-		end: columnLabelToIndex(parts[1].trim().toUpperCase())
-	};
-}
-
-/**
- * Extract a cell value from a row using a column mapping.
- * Handles both single columns ("A") and ranges ("B-E").
- */
-function resolveCell(row: string[], mapping: string): string | undefined {
-	const { start, end } = resolveColumnRange(mapping);
-	if (start < 0 || start >= row.length) return undefined;
-	if (start === end) return row[start]?.trim() || undefined;
-	// Range: merge cells
-	const parts: string[] = [];
-	for (let i = start; i <= Math.min(end, row.length - 1); i++) {
-		if (row[i]?.trim()) parts.push(row[i].trim());
-	}
-	return parts.length > 0 ? parts.join(' ') : undefined;
-}
-
 	function validateBalance(txns: Transaction[]) {
 		const bad = txns.filter(t => t.postings.reduce((s, p) => s + p.amount, 0) !== 0);
 		if (bad.length > 0) {
@@ -118,12 +72,12 @@ function resolveCell(row: string[], mapping: string): string | undefined {
 			}
 		}
 	}
-// Step 1: Upload CSV and get raw preview (columns + sample rows)
+
+// POST: Upload file, extract preview, or parse with template/mapping
 export const POST: RequestHandler = async ({ request }) => {
 	const formData = await request.formData();
 	const file = formData.get('file') as File;
 	const profileName = formData.get('bankProfile') as string;
-	const mappingRaw = formData.get('mapping') as string | null;
 	const accountOverride = formData.get('account') as string | null;
 
 	if (!file) {
@@ -143,61 +97,47 @@ export const POST: RequestHandler = async ({ request }) => {
 			return json({ error: extractResult.error }, { status: 400 });
 		}
 
-		// No mapping — return preview
-		if (!mappingRaw) {
-			const sampleRows = extractResult.rows.slice(0, 5).map(row => {
-				const obj: Record<string, string> = {};
-				extractResult.columns.forEach((col, i) => {
-					obj[col] = row[i] || '';
-				});
-				return obj;
+		// Convert all rows to objects for the UI
+		const allRows = extractResult.rows.map(row => {
+			const obj: Record<string, string> = {};
+			extractResult.columns.forEach((col, i) => {
+				obj[col] = row[i] || '';
 			});
+			return obj;
+		});
 
-			// Auto-detect mapping from PDF template
-			let autoMapping: Record<string, string> | null = null;
-			if (profileName) {
+		// No template — return full grid preview
+		const templateSource = formData.get('template') as string | null;
+		if (!templateSource) {
+			// Load saved template if profile selected
+			let savedTemplate = '';
+			if (profileName && profileName !== 'Custom') {
 				const templates = loadTemplates();
-				const template = templates.find(t => t.name === profileName);
-				if (template) {
-					autoMapping = {};
-					const mappingFields: [string, string][] = [
-						['date', template.columnMapping.date],
-						['description', template.columnMapping.description],
-						['debit', template.columnMapping.debit],
-						['credit', template.columnMapping.credit],
-						['amount', template.columnMapping.amount],
-						['reference', template.columnMapping.reference],
-					];
-					for (const [field, colRef] of mappingFields) {
-						if (colRef && colRef.trim() !== '') {
-							autoMapping[field] = colRef;
-						}
-					}
+				const tmpl = templates.find(t => t.name === profileName);
+				if (tmpl) {
+					savedTemplate = tmpl.template;
 				}
 			}
 
 			return json({
 				columns: extractResult.columns,
-				sampleRows,
-				autoMapping,
+				allRows,
 				totalRows: extractResult.totalRows,
-				isPdf: true
+				isPdf: true,
+				savedTemplate
 			});
 		}
 
-		// Mapping provided — parse into ImportRow[]
-		const mapping = JSON.parse(mappingRaw) as Record<string, string>;
+		// Template provided — render and parse
 		const templates = loadTemplates();
 		const template = templates.find(t => t.name === profileName);
 		const account = accountOverride || template?.account || 'Assets:Bank:Unknown';
 
 		const toPaisa = (v: string | undefined) => {
 			if (!v || v.trim() === '') return undefined;
-			// Try direct parse first
 			const cleaned = v.replace(/,/g, '');
 			const direct = parseFloat(cleaned);
 			if (!isNaN(direct)) return Math.round(direct * 100);
-			// Extract first number from mixed text (e.g. "KAR 1,200.00" → 120000)
 			const match = cleaned.match(/-?[\d.]+/);
 			if (match) {
 				const num = parseFloat(match[0]);
@@ -206,77 +146,40 @@ export const POST: RequestHandler = async ({ request }) => {
 			return undefined;
 		};
 
+		const renderResult = renderTemplate(templateSource, extractResult.columns, extractResult.rows);
+
+		if (renderResult.errors.length > 0 && renderResult.matchedRows === 0) {
+			return json({
+				error: renderResult.errors[0].message,
+				errors: renderResult.errors
+			}, { status: 400 });
+		}
+
+		const parsed = parseRenderedOutput(renderResult.output, toPaisa);
+
 		const errors: { row: number; message: string }[] = [];
 		const transactions: ImportRow[] = [];
 
-		// Apply row filter if template has one
-		let filteredRows = extractResult.rows;
-		if (template?.rowFilter) {
-			try {
-				const filterRegex = new RegExp(template.rowFilter);
-				filteredRows = extractResult.rows.filter(row => {
-					const rowText = row.join(' ');
-					return filterRegex.test(rowText);
-				});
-			} catch {
-				// Invalid regex — use unfiltered rows
+		parsed.forEach((txn, idx) => {
+			if (!txn.date || !txn.payee) {
+				errors.push({ row: idx + 1, message: 'Missing date or payee' });
+				return;
 			}
-		}
-
-		filteredRows.forEach((row, idx) => {
-			try {
-				const dateRaw = mapping.date ? resolveCell(row, mapping.date) : undefined;
-				const payee = mapping.description ? resolveCell(row, mapping.description) : undefined;
-
-				if (!dateRaw || !payee) {
-					if (dateRaw || payee) {
-						errors.push({ row: idx + 1, message: 'Missing date or description' });
-					}
-					return;
-				}
-
-				const date = parseDate(dateRaw);
-
-				let debit = toPaisa(mapping.debit ? resolveCell(row, mapping.debit) : undefined);
-				let credit = toPaisa(mapping.credit ? resolveCell(row, mapping.credit) : undefined);
-
-				// Single amount column: positive = credit, negative = debit
-				if (!debit && !credit && mapping.amount) {
-					const amountVal = toPaisa(resolveCell(row, mapping.amount));
-					if (amountVal != null) {
-						if (amountVal < 0) {
-							debit = Math.abs(amountVal);
-						} else {
-							credit = amountVal;
-						}
-					}
-				}
-
-				if (!debit && !credit) {
-					errors.push({ row: idx + 1, message: 'No amount found' });
-					return;
-				}
-
-				// Build raw object from row
-				const raw: Record<string, string> = {};
-				extractResult.columns.forEach((col, i) => {
-					raw[col] = row[i] || '';
-				});
-
-				transactions.push({
-					date,
-					payee,
-					debit,
-					credit,
-					reference: mapping.reference ? resolveCell(row, mapping.reference) : undefined,
-					raw
-				});
-			} catch (e) {
-				errors.push({ row: idx + 1, message: String(e) });
+			if (!txn.debit && !txn.credit) {
+				errors.push({ row: idx + 1, message: 'No amount found' });
+				return;
 			}
+			transactions.push({
+				date: txn.date,
+				payee: txn.payee,
+				debit: txn.debit,
+				credit: txn.credit,
+				reference: txn.reference,
+				raw: txn.raw
+			});
 		});
 
-		// Duplicate detection (same as CSV)
+		// Duplicate detection
 		const { db } = getAppState();
 		const existingHashes = new Set(
 			(db.prepare('SELECT hash FROM transactions WHERE hash IS NOT NULL').all() as any[]).map(
@@ -294,6 +197,9 @@ export const POST: RequestHandler = async ({ request }) => {
 			transactions: newTransactions,
 			duplicates: transactions.length - newTransactions.length,
 			errors: errors.length > 0 ? errors : undefined,
+			renderErrors: renderResult.errors.length > 0 ? renderResult.errors : undefined,
+			renderOutput: renderResult.output,
+			matchedRows: renderResult.matchedRows,
 			profile: profileName
 		});
 	}
@@ -302,6 +208,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const csvContent = await file.text();
 
 	// If no mapping provided, return raw column preview
+	const mappingRaw = formData.get('mapping') as string | null;
 	if (!mappingRaw) {
 		const parseResult = Papa.parse(csvContent, {
 			header: true,
@@ -444,7 +351,9 @@ export const PUT: RequestHandler = async ({ request }) => {
 	};
 
 	const profile = BANK_PROFILES.find((p) => p.name === profileName);
-	const account = accountOverride || profile?.account || 'Assets:Bank:Unknown';
+	const templates = loadTemplates();
+	const template = templates.find(t => t.name === profileName);
+	const account = accountOverride || profile?.account || template?.account || 'Assets:Bank:Unknown';
 
 	// Parse tags
 	const tags = tagsRaw
