@@ -71,16 +71,6 @@ export interface PdfTemplate {
 	name: string;
 	password: string;
 	account: string;
-	columnMapping: {
-		date: string;          // "A" or "A-C" (range)
-		description: string;   // "B" or "B-E" (range)
-		debit: string;         // "C" or ""
-		credit: string;        // "D" or ""
-		amount: string;        // "C" or "C-D" (range)
-		reference: string;     // "E" or ""
-	};
-	dateFormat: string;
-	skipRows: number;
-	rowFilter: string;       // regex pattern, e.g. "^\d{1,2}\s" — empty means accept all
+	template: string;     // Handlebars template source
 	tags: string;
 }
