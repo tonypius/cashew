@@ -9,10 +9,15 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, EC
 ### Import
 - Drag-and-drop CSV and PDF import
 - Bank profile selector (HDFC Debit, ICICI Credit Card, SBI Account, Custom) for CSV
-- PDF template system — save column mappings for recurring bank statement formats
+- **Handlebars template engine for PDF** — Paisa-style pipeline with 14 built-in bank templates
+- Built-in templates: HDFC (XLS/PDF), ICICI Credit Card, SBI Account, SBI Credit Card, IDFC Credit Card, Paytm, Zerodha, Kuvera, NPS, CAS (Mutual Fund), Value Research, Mint, 26AS
+- Position-based PDF extraction using pdfjs-dist — reconstructs tabular rows from (x,y) coordinates
+- Full document grid preview — see ALL extracted rows and columns before templating
+- Live template editor — write/edit Handlebars templates with render preview
+- Template helpers: `isDate`, `date`, `amount`, `textRange`, `regexpMatch`, `regexpTest`, `eq`, `ne`, `trim`, `replace`, `negate`, `findAbove`, `findBelow`, and more
+- Custom template save/reuse — save your Handlebars templates for recurring statements
 - PDF password support — stored per template, editable on upload
-- Dynamic column mapping — map any columns to date/description/debit/credit/reference
-- Smart PDF text extraction — detects transaction rows by date pattern, handles multi-space and single-space layouts
+- Dynamic column mapping for CSV — map any columns to date/description/debit/credit/reference
 - Supports date formats: DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, YYYY-MM-DD, DD Mon YY, DD Mon YYYY
 - Hash-based duplicate detection
 - Per-row error tracking (missing date, no amount, parse failures)
@@ -121,7 +126,8 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 | Charts | ECharts 6 (all chart types — area, bar, pie, sankey, treemap, gauge, heatmap, forecast) |
 | Database | better-sqlite3 (in-memory, hydrated from ledger) |
 | CSV Parsing | PapaParse |
-| PDF Extraction | pdf-parse v2 (pure Node.js, password support) |
+| PDF Extraction | pdfjs-dist (position-based text extraction with coordinate grouping) |
+| Template Engine | Handlebars (Paisa-compatible bank statement templates) |
 | AI/LLM | Ollama (local REST API, structured JSON output, qwen2.5-coder) |
 | Source of Truth | Plain text `.ledger` files (Ledger CLI compatible, `include` directives) |
 | Language | TypeScript (frontend + backend) |
@@ -150,8 +156,10 @@ cashew/
 	│   │   │   ├── db.ts            # SQLite queries, transaction management
 │   │   │   ├── duplicate.ts     # SHA-256 hash-based duplicate detection
 │   │   │   ├── import.ts        # CSV parsing with bank profiles
-│   │   │   ├── pdf-extract.ts   # PDF text extraction and table parsing
-│   │   │   ├── pdf-templates.ts # PDF template CRUD (data/pdf-templates.json)
+│   │   │   ├── pdf-extract.ts   # Position-based PDF text extraction (pdfjs-dist)
+│   │   │   ├── pdf-templates.ts # PDF template CRUD with 14 built-in bank templates
+│   │   │   ├── handlebars-render.ts # Handlebars template rendering pipeline
+│   │   │   ├── template-helpers.ts  # Handlebars helpers (isDate, amount, textRange, etc.)
 │   │   │   ├── ledger.ts        # Parse/format/write .ledger files
 │   │   │   ├── ollama.ts        # Ollama v2 client + settings + feedback
 │   │   │   ├── recurring.ts     # Recurring transaction detection
@@ -162,7 +170,7 @@ cashew/
 	│       ├── +page.svelte         # Redirects to /analytics
 	│       ├── analytics/           # Analytics Lab (7 tabs: Summary, Cash Flow, Trends, Categories, Recurring, Projections, Vendors)
 │       ├── +layout.svelte       # Nav layout + dark mode
-│       ├── import/              # CSV/PDF import (4-step wizard with template support)
+│       ├── import/              # CSV/PDF import (Handlebars templates for PDF, column mapping for CSV)
 │       ├── transactions/        # Transaction list + tags
 │       ├── review/              # Review inbox (categorize + AI suggestions)
 │       ├── rules/               # Rule manager
@@ -354,7 +362,7 @@ Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius
 | Phase 4 | Analytics | Complete | Dashboard KPI cards, Analytics Lab with 6 tabs, Chart.js charts, financial year support, net worth forecasting |
 | Phase 5 | Analytics Revamp | Complete | Merged dashboard into 7-tab analytics, migrated Chart.js → ECharts, fixed net worth/emergency fund/savings rate calculations, added #refund/#reimbursement exclusion across all metrics, info tooltips on every widget, vendors tab |
 | Phase 6 | UX & Data | Complete | Category-aware bulk edit (replace category/bank account independently), multi-file ledger with month-based splitting, directory-based backups, duplicate-account detection |
-| Phase 7 | PDF Import | Complete | PDF bank statement import via pdf-parse, smart text extraction with date-pattern row detection, reusable PDF templates with password support, structured regex for single-space layouts |
+| Phase 7 | PDF Import | Complete | Paisa-style Handlebars template pipeline for PDF import, position-based extraction via pdfjs-dist, 14 built-in bank templates (HDFC, SBI, ICICI, IDFC, Paytm, Zerodha, etc.), full grid preview, live template editor |
 
 ## License
 
