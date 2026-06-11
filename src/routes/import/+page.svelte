@@ -8,7 +8,7 @@
 	let file = $state<File | null>(null);
 	let profileName = $state(BANK_PROFILES[0].name);
 	let importing = $state(false);
-	let step = $state<'upload' | 'mapping' | 'preview' | 'done'>('upload');
+	let step = $state<'upload' | 'template' | 'preview' | 'done'>('upload');
 	let transactions = $state<ImportRow[]>([]);
 	let duplicates = $state(0);
 	let result = $state<{ categorized: number; aiCategorized: number; review: number } | null>(null);
@@ -21,12 +21,19 @@
 	let selectedTemplateName = $state('');
 	let templateName = $state('');
 	let templateSaveMsg = $state('');
-	let rowFilter = $state('');
+	let templateSource = $state('');
 
-	// Column mapping state
+	// Grid preview state
 	let csvColumns = $state<string[]>([]);
+	let allExtractedRows = $state<Record<string, string>[]>([]);
 	let sampleRows = $state<Record<string, string>[]>([]);
 	let totalRows = $state(0);
+
+	// Render output state
+	let renderOutput = $state('');
+	let matchedRows = $state(0);
+
+	// CSV mapping state
 	let columnMapping = $state<Record<string, string>>({
 		date: '',
 		description: '',
@@ -63,7 +70,7 @@
 			selectedAccount = tmpl?.account || 'Assets:Bank:Unknown';
 			pdfPassword = tmpl?.password || '';
 			customTags = tmpl?.tags || '';
-			rowFilter = tmpl?.rowFilter || '';
+			templateSource = tmpl?.template || templateSource;
 		} else {
 			const profile = BANK_PROFILES.find(p => p.name === profileName);
 			selectedAccount = profile?.account || 'Assets:Bank:Unknown';
@@ -126,33 +133,63 @@
 			return;
 		}
 
-		csvColumns = data.columns || [];
-		sampleRows = data.sampleRows || [];
-		totalRows = data.totalRows || 0;
-		isPdf = data.isPdf || isPdf;
-
-		if (data.autoMapping) {
-			columnMapping = { ...columnMapping, ...data.autoMapping };
+		if (isPdf) {
+			csvColumns = data.columns || [];
+			allExtractedRows = data.allRows || [];
+			totalRows = data.totalRows || 0;
+			templateSource = data.savedTemplate || '';
+			step = 'template';
+		} else {
+			csvColumns = data.columns || [];
+			sampleRows = data.sampleRows || [];
+			totalRows = data.totalRows || 0;
+			if (data.autoMapping) {
+				columnMapping = { ...columnMapping, ...data.autoMapping };
+			}
+			step = 'template';
 		}
-
-		step = 'mapping';
 		importing = false;
 	}
 
-	async function parseWithMapping() {
+	async function renderWithTemplate() {
+		if (!file || !templateSource.trim()) return;
+		importing = true;
+		parseErrors = [];
+		renderOutput = '';
+
+		const formData = new FormData();
+		formData.append('file', file);
+		formData.append('bankProfile', selectedTemplateName);
+		formData.append('account', selectedAccount);
+		formData.append('template', templateSource);
+		if (pdfPassword) formData.append('password', pdfPassword);
+
+		const res = await fetch('/import', { method: 'POST', body: formData });
+		const data = await res.json();
+
+		if (data.error) {
+			parseErrors = [{ row: 0, message: data.error }];
+			importing = false;
+			return;
+		}
+
+		transactions = data.transactions || [];
+		duplicates = data.duplicates || 0;
+		parseErrors = data.errors || [];
+		renderOutput = data.renderOutput || '';
+		matchedRows = data.matchedRows || 0;
+		step = 'preview';
+		importing = false;
+	}
+
+	async function parseCsvWithMapping() {
 		if (!file) return;
 		importing = true;
 		parseErrors = [];
 		const formData = new FormData();
 		formData.append('file', file);
-		if (isPdf) {
-			formData.append('bankProfile', selectedTemplateName);
-			formData.append('account', selectedAccount);
-			if (pdfPassword) formData.append('password', pdfPassword);
-		} else {
-			formData.append('bankProfile', profileName);
-			formData.append('account', selectedAccount);
-		}
+		formData.append('bankProfile', profileName);
+		formData.append('account', selectedAccount);
 		formData.append('mapping', JSON.stringify(columnMapping));
 
 		const res = await fetch('/import', { method: 'POST', body: formData });
@@ -197,26 +234,26 @@
 			name: templateName.trim() || 'Untitled Template',
 			password: pdfPassword,
 			account: selectedAccount,
-			columnMapping: {
-				date: columnMapping.date || '',
-				description: columnMapping.description || '',
-				debit: columnMapping.debit || '',
-				credit: columnMapping.credit || '',
-				amount: columnMapping.amount || '',
-				reference: columnMapping.reference || '',
-			},
-			dateFormat: 'dd/MM/yyyy',
-			skipRows: 0,
-			rowFilter: rowFilter,
+			template: templateSource,
 			tags: customTags
 		};
 
 		try {
-			const res = await fetch('/api/pdf-templates', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(template)
-			});
+			// Try update first if editing existing
+			let res;
+			if (selectedTemplateName !== 'Custom' && selectedTemplateName === templateName.trim()) {
+				res = await fetch('/api/pdf-templates', {
+					method: 'PUT',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ name: selectedTemplateName, template })
+				});
+			} else {
+				res = await fetch('/api/pdf-templates', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(template)
+				});
+			}
 			const data = await res.json();
 			if (data.error) {
 				templateSaveMsg = data.error;
@@ -238,22 +275,16 @@
 		result = null;
 		parseErrors = [];
 		csvColumns = [];
+		allExtractedRows = [];
 		sampleRows = [];
 		columnMapping = { date: '', description: '', debit: '', credit: '', amount: '', reference: '' };
 		isPdf = false;
 		pdfPassword = '';
+		templateSource = '';
+		renderOutput = '';
+		matchedRows = 0;
 		templateSaveMsg = '';
-		rowFilter = '';
 		step = 'upload';
-	}
-
-	function mappedColumns(): string[] {
-		return Object.values(columnMapping).filter(Boolean);
-	}
-
-	function unmappedColumns(): string[] {
-		const used = new Set(mappedColumns());
-		return csvColumns.filter((c) => !used.has(c));
 	}
 
 	function parsedTags(): string[] {
@@ -274,7 +305,7 @@
 				{#if isPdf}
 					<div>
 						<label for="pdf-template" class="text-sm font-medium text-[#454745]">PDF Template</label>
-						<p class="text-xs text-[#868685] mb-1">Saved column mappings for known bank statement formats</p>
+						<p class="text-xs text-[#868685] mb-1">Saved Handlebars templates for known bank statement formats</p>
 						<select
 							id="pdf-template"
 							bind:value={selectedTemplateName}
@@ -357,54 +388,39 @@
 				{/if}
 			</div>
 		</Card>
-	{:else if step === 'mapping'}
-		<Card title="Column Mapping">
-			<p class="text-sm text-[#868685] mb-4">
-				Detected {csvColumns.length} columns, {totalRows} rows. Map each field to the correct CSV column.
-			</p>
 
-			<div class="space-y-3 mb-6">
-				{#each Object.entries(fieldLabels) as [field, label]}
-					<div class="flex items-center gap-3">
-						<label for="map-{field}" class="w-28 text-sm font-medium text-[#454745]">{label}</label>
-						<select
-							bind:value={columnMapping[field]}
-							id="map-{field}"
-							class="flex-1 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
-						>
-							<option value="">-- skip --</option>
-							{#each csvColumns as col}
-								<option value={col}>{col}</option>
-							{/each}
-						</select>
-						{#if columnMapping[field] && sampleRows.length > 0}
-							<span class="text-xs text-[#868685] max-w-32 truncate">
-								{sampleRows[0][columnMapping[field]] || '(empty)'}
-							</span>
-						{/if}
+	{:else if step === 'template'}
+		{#if isPdf}
+			<Card title="PDF Grid Preview & Template">
+				<p class="text-sm text-[#868685] mb-4">
+					Extracted {totalRows} rows with {csvColumns.length} columns (A–{csvColumns[csvColumns.length - 1] || '?'}).
+					Write a Handlebars template to extract transactions.
+				</p>
+
+				<!-- Full grid preview -->
+				<div class="border rounded-[10px] overflow-hidden mb-6">
+					<div class="bg-[#f5f5f3] px-3 py-2 text-xs font-medium text-[#868685] flex justify-between items-center">
+						<span>Extracted Data — All {totalRows} Rows</span>
+						<span class="text-[#054d28]">{csvColumns.length} columns</span>
 					</div>
-				{/each}
-			</div>
-
-			{#if sampleRows.length > 0}
-				<div class="border rounded-[10px] overflow-hidden">
-					<div class="bg-[#f5f5f3] px-3 py-2 text-xs font-medium text-[#868685]">Preview (first 3 rows)</div>
-					<div class="overflow-x-auto">
+					<div class="overflow-auto" style="max-height: 400px;">
 						<table class="w-full text-xs">
-							<thead>
+							<thead class="sticky top-0 bg-white z-10">
 								<tr class="border-b text-left text-[#868685]">
+									<th class="px-2 py-1.5 font-medium text-[#868685] bg-[#f5f5f3] sticky left-0 z-20">#</th>
 									{#each csvColumns as col}
-										<th class="px-3 py-1.5 font-medium {columnMapping.date === col || columnMapping.description === col || columnMapping.debit === col || columnMapping.credit === col || columnMapping.amount === col || columnMapping.reference === col ? 'text-[#054d28]' : ''}">
-										{col}
-										</th>
+										<th class="px-2 py-1.5 font-medium bg-[#f5f5f3]">{col}</th>
 									{/each}
 								</tr>
 							</thead>
 							<tbody>
-								{#each sampleRows.slice(0, 3) as row}
-									<tr class="border-b border-[rgba(14,15,12,0.06)]">
+								{#each allExtractedRows as row, idx}
+									<tr class="border-b border-[rgba(14,15,12,0.06)] hover:bg-[rgba(159,232,112,0.05)]">
+										<td class="px-2 py-1 text-[#868685] bg-[#f5f5f3] sticky left-0 text-xs">{idx + 1}</td>
 										{#each csvColumns as col}
-											<td class="px-3 py-1.5 text-[#454745] max-w-32 truncate">{row[col] || ''}</td>
+											<td class="px-2 py-1 text-[#454745] max-w-40 truncate" title={row[col] || ''}>
+												{row[col] || ''}
+											</td>
 										{/each}
 									</tr>
 								{/each}
@@ -412,26 +428,59 @@
 						</table>
 					</div>
 				</div>
-			{/if}
 
-			<div class="flex gap-3 mt-6">
-				<Button
-					onclick={parseWithMapping}
-					disabled={importing || !columnMapping.date || !columnMapping.description}
-				>
-					Parse Transactions ({totalRows} rows)
-				</Button>
-				{#if isPdf}
-					<Button variant="secondary" onclick={() => { templateName = selectedTemplateName === 'Custom' ? '' : selectedTemplateName; }}>
-						Save as Template
+				<!-- Template editor -->
+				<div class="mb-4">
+					<label for="hbs-template" class="text-sm font-medium text-[#454745] mb-1 block">
+						Handlebars Template
+					</label>
+					<p class="text-xs text-[#868685] mb-2">
+						Use <code class="bg-[#f5f5f3] px-1 rounded">ROW.A</code>, <code class="bg-[#f5f5f3] px-1 rounded">ROW.B</code> etc. to access columns.
+						Helpers: <code>isDate</code>, <code>date</code>, <code>amount</code>, <code>textRange</code>, <code>regexpMatch</code>, <code>eq</code>, <code>ne</code>, <code>trim</code>
+					</p>
+					<textarea
+						id="hbs-template"
+						bind:value={templateSource}
+						rows="12"
+						class="w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-4 py-3 text-sm font-mono bg-[#fafafa] resize-y"
+						placeholder="{{#if (isDate ROW.A)}}
+{{date ROW.A}} {{trim ROW.B}}
+    Expenses:Uncategorized    {{amount ROW.C}} INR
+    {selectedAccount}
+{{/if}}"
+					></textarea>
+				</div>
+
+				<!-- Template selector -->
+				<div class="flex gap-3 items-end mb-4">
+					<div class="flex-1">
+						<label for="template-select" class="text-xs text-[#868685]">Load Template</label>
+						<select
+							id="template-select"
+							bind:value={selectedTemplateName}
+							class="mt-0.5 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+						>
+							<option value="Custom">Custom (write your own)</option>
+							{#each pdfTemplates as tmpl}
+								<option value={tmpl.name}>{tmpl.name}</option>
+							{/each}
+						</select>
+					</div>
+				</div>
+
+				<div class="flex gap-3">
+					<Button
+						onclick={renderWithTemplate}
+						disabled={importing || !templateSource.trim()}
+					>
+						Render Template ({totalRows} rows)
 					</Button>
-				{/if}
-				<Button variant="secondary" onclick={reset}>Cancel</Button>
-			</div>
+					<Button variant="secondary" onclick={reset}>Cancel</Button>
+				</div>
 
-			{#if isPdf}
+				<!-- Save template -->
 				<div class="mt-4 p-4 border rounded-[10px] bg-[#f5f5f3] space-y-3">
-					<h3 class="text-sm font-medium text-[#454745]">Save Column Mapping as Template</h3>
+					<h3 class="text-sm font-medium text-[#454745]">Save Template</h3>
 					<div class="flex gap-2 items-end">
 						<div class="flex-1">
 							<label for="template-name" class="text-xs text-[#868685]">Template Name</label>
@@ -443,25 +492,83 @@
 								class="mt-0.5 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-1.5 text-sm"
 							/>
 						</div>
-						<Button onclick={saveAsTemplate} disabled={!templateName.trim()}>Save</Button>
-					</div>
-					<div>
-						<label for="row-filter" class="text-xs text-[#868685]">Row Filter (regex)</label>
-						<p class="text-xs text-[#868685]">Only include rows matching this pattern. Leave empty to include all.</p>
-						<input
-							id="row-filter"
-							type="text"
-							bind:value={rowFilter}
-							placeholder="^[0-9]+ "
-							class="mt-0.5 block w-full rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-1.5 text-sm font-mono"
-						/>
+						<Button onclick={saveAsTemplate} disabled={!templateName.trim() || !templateSource.trim()}>Save</Button>
 					</div>
 					{#if templateSaveMsg}
 						<p class="text-xs {templateSaveMsg.includes('saved') ? 'text-[#054d28]' : 'text-red-700'}">{templateSaveMsg}</p>
 					{/if}
 				</div>
-			{/if}
-		</Card>
+			</Card>
+		{:else}
+			<!-- CSV column mapping (unchanged) -->
+			<Card title="Column Mapping">
+				<p class="text-sm text-[#868685] mb-4">
+					Detected {csvColumns.length} columns, {totalRows} rows. Map each field to the correct CSV column.
+				</p>
+
+				<div class="space-y-3 mb-6">
+					{#each Object.entries(fieldLabels) as [field, label]}
+						<div class="flex items-center gap-3">
+							<label for="map-{field}" class="w-28 text-sm font-medium text-[#454745]">{label}</label>
+							<select
+								bind:value={columnMapping[field]}
+								id="map-{field}"
+								class="flex-1 rounded-[10px] border border-[rgba(14,15,12,0.12)] px-3 py-2 text-sm"
+							>
+								<option value="">-- skip --</option>
+								{#each csvColumns as col}
+									<option value={col}>{col}</option>
+								{/each}
+							</select>
+							{#if columnMapping[field] && sampleRows.length > 0}
+								<span class="text-xs text-[#868685] max-w-32 truncate">
+									{sampleRows[0][columnMapping[field]] || '(empty)'}
+								</span>
+							{/if}
+						</div>
+					{/each}
+				</div>
+
+				{#if sampleRows.length > 0}
+					<div class="border rounded-[10px] overflow-hidden">
+						<div class="bg-[#f5f5f3] px-3 py-2 text-xs font-medium text-[#868685]">Preview (first 3 rows)</div>
+						<div class="overflow-x-auto">
+							<table class="w-full text-xs">
+								<thead>
+									<tr class="border-b text-left text-[#868685]">
+										{#each csvColumns as col}
+											<th class="px-3 py-1.5 font-medium {columnMapping.date === col || columnMapping.description === col || columnMapping.debit === col || columnMapping.credit === col || columnMapping.amount === col || columnMapping.reference === col ? 'text-[#054d28]' : ''}">
+											{col}
+											</th>
+										{/each}
+									</tr>
+								</thead>
+								<tbody>
+									{#each sampleRows.slice(0, 3) as row}
+										<tr class="border-b border-[rgba(14,15,12,0.06)]">
+											{#each csvColumns as col}
+												<td class="px-3 py-1.5 text-[#454745] max-w-32 truncate">{row[col] || ''}</td>
+											{/each}
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					</div>
+				{/if}
+
+				<div class="flex gap-3 mt-6">
+					<Button
+						onclick={parseCsvWithMapping}
+						disabled={importing || !columnMapping.date || !columnMapping.description}
+					>
+						Parse Transactions ({totalRows} rows)
+					</Button>
+					<Button variant="secondary" onclick={reset}>Cancel</Button>
+				</div>
+			</Card>
+		{/if}
+
 	{:else if step === 'preview'}
 		<Card title="Preview">
 			{#if parseErrors.length > 0}
@@ -486,6 +593,12 @@
 				</p>
 			{/if}
 
+			{#if matchedRows > 0}
+				<p class="text-sm text-[#054d28] mb-2">
+					Template matched {matchedRows} row(s) → {transactions.length} transaction(s) parsed
+				</p>
+			{/if}
+
 			<div class="flex flex-wrap gap-4 text-sm text-[#454745] mb-4">
 				<span>Account: <strong>{selectedAccount}</strong></span>
 				{#if parsedTags().length > 0}
@@ -499,6 +612,14 @@
 
 			<p class="text-sm text-[#454745] mb-4">{transactions.length} new transactions found</p>
 
+			<!-- Rendered output (for debugging) -->
+			{#if renderOutput}
+				<details class="mb-4">
+					<summary class="text-xs text-[#868685] cursor-pointer">View rendered template output</summary>
+					<pre class="mt-2 p-3 bg-[#f5f5f3] rounded-[10px] text-xs font-mono overflow-auto max-h-48">{renderOutput}</pre>
+				</details>
+			{/if}
+
 			<div class="overflow-x-auto">
 				<table class="w-full text-sm">
 					<thead>
@@ -510,7 +631,7 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each transactions.slice(0, 20) as row}
+						{#each transactions.slice(0, 50) as row}
 							<tr class="border-b border-[rgba(14,15,12,0.06)]">
 								<td class="py-2">{row.date}</td>
 								<td class="py-2">{row.payee}</td>
@@ -528,27 +649,30 @@
 						{/each}
 					</tbody>
 				</table>
-				{#if transactions.length > 20}
-					<p class="text-sm text-[#868685] mt-2">...and {transactions.length - 20} more</p>
+				{#if transactions.length > 50}
+					<p class="text-sm text-[#868685] mt-2">...and {transactions.length - 50} more</p>
 				{/if}
 			</div>
 
-			{#if importing}
-				<div class="mt-6 space-y-3">
-					<p class="text-sm text-[#454745]">Importing {transactions.length} transactions...</p>
-					<div class="w-full bg-[#e8ebe6] rounded-full h-2 overflow-hidden">
-						<div class="h-full bg-[#9fe870] rounded-full animate-progress"></div>
+			<div class="flex gap-3 mt-6">
+				<Button variant="secondary" onclick={() => { step = 'template'; }}>← Edit Template</Button>
+				<div class="flex-1"></div>
+				{#if importing}
+					<div class="space-y-3">
+						<p class="text-sm text-[#454745]">Importing {transactions.length} transactions...</p>
+						<div class="w-full bg-[#e8ebe6] rounded-full h-2 overflow-hidden">
+							<div class="h-full bg-[#9fe870] rounded-full animate-progress"></div>
+						</div>
 					</div>
-				</div>
-			{:else}
-				<div class="flex gap-3 mt-6">
+				{:else}
 					<Button onclick={confirmImport}>
 						Confirm Import ({transactions.length})
 					</Button>
 					<Button variant="secondary" onclick={reset}>Cancel</Button>
-				</div>
-			{/if}
+				{/if}
+			</div>
 		</Card>
+
 	{:else if step === 'done'}
 		<Card title="Import Complete">
 			<div class="space-y-2">
