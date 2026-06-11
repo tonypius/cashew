@@ -61,6 +61,53 @@ function parseDate(dateRaw: string): string {
 	return dateRaw;
 }
 
+/**
+ * Convert a spreadsheet-style column label to a 0-based index.
+ * "A" → 0, "B" → 1, "Z" → 25, "AA" → 26
+ */
+function columnLabelToIndex(label: string): number {
+	let index = 0;
+	for (let i = 0; i < label.length; i++) {
+		index = index * 26 + (label.charCodeAt(i) - 64);
+	}
+	return index - 1;
+}
+
+/**
+ * Resolve a column mapping value to start and end indices.
+ * Single column: "A" → { start: 0, end: 0 }
+ * Range: "B-E" → { start: 1, end: 4 }
+ * Empty: "" → { start: -1, end: -1 }
+ */
+function resolveColumnRange(mapping: string): { start: number; end: number } {
+	if (!mapping || mapping.trim() === '') return { start: -1, end: -1 };
+	const parts = mapping.split('-');
+	if (parts.length === 1) {
+		const idx = columnLabelToIndex(parts[0].trim().toUpperCase());
+		return { start: idx, end: idx };
+	}
+	return {
+		start: columnLabelToIndex(parts[0].trim().toUpperCase()),
+		end: columnLabelToIndex(parts[1].trim().toUpperCase())
+	};
+}
+
+/**
+ * Extract a cell value from a row using a column mapping.
+ * Handles both single columns ("A") and ranges ("B-E").
+ */
+function resolveCell(row: string[], mapping: string): string | undefined {
+	const { start, end } = resolveColumnRange(mapping);
+	if (start < 0 || start >= row.length) return undefined;
+	if (start === end) return row[start]?.trim() || undefined;
+	// Range: merge cells
+	const parts: string[] = [];
+	for (let i = start; i <= Math.min(end, row.length - 1); i++) {
+		if (row[i]?.trim()) parts.push(row[i].trim());
+	}
+	return parts.length > 0 ? parts.join(' ') : undefined;
+}
+
 	function validateBalance(txns: Transaction[]) {
 		const bad = txns.filter(t => t.postings.reduce((s, p) => s + p.amount, 0) !== 0);
 		if (bad.length > 0) {
@@ -113,16 +160,17 @@ export const POST: RequestHandler = async ({ request }) => {
 				const template = templates.find(t => t.name === profileName);
 				if (template) {
 					autoMapping = {};
-					const mappingEntries: [string, number][] = [
+					const mappingFields: [string, string][] = [
 						['date', template.columnMapping.date],
 						['description', template.columnMapping.description],
 						['debit', template.columnMapping.debit],
 						['credit', template.columnMapping.credit],
+						['amount', template.columnMapping.amount],
 						['reference', template.columnMapping.reference],
 					];
-					for (const [field, idx] of mappingEntries) {
-						if (idx >= 0 && idx < extractResult.columns.length) {
-							autoMapping[field] = extractResult.columns[idx];
+					for (const [field, colRef] of mappingFields) {
+						if (colRef && colRef.trim() !== '') {
+							autoMapping[field] = colRef;
 						}
 					}
 				}
@@ -152,13 +200,24 @@ export const POST: RequestHandler = async ({ request }) => {
 		const errors: { row: number; message: string }[] = [];
 		const transactions: ImportRow[] = [];
 
-		// Build column name → index lookup
-		const colIndex = new Map(extractResult.columns.map((col, i) => [col, i]));
-
-		extractResult.rows.forEach((row, idx) => {
+		// Apply row filter if template has one
+		let filteredRows = extractResult.rows;
+		if (template?.rowFilter) {
 			try {
-				const dateRaw = mapping.date ? row[colIndex.get(mapping.date) ?? -1]?.trim() : undefined;
-				const payee = mapping.description ? row[colIndex.get(mapping.description) ?? -1]?.trim() : undefined;
+				const filterRegex = new RegExp(template.rowFilter);
+				filteredRows = extractResult.rows.filter(row => {
+					const rowText = row.join(' ');
+					return filterRegex.test(rowText);
+				});
+			} catch {
+				// Invalid regex — use unfiltered rows
+			}
+		}
+
+		filteredRows.forEach((row, idx) => {
+			try {
+				const dateRaw = mapping.date ? resolveCell(row, mapping.date) : undefined;
+				const payee = mapping.description ? resolveCell(row, mapping.description) : undefined;
 
 				if (!dateRaw || !payee) {
 					if (dateRaw || payee) {
@@ -169,12 +228,12 @@ export const POST: RequestHandler = async ({ request }) => {
 
 				const date = parseDate(dateRaw);
 
-				let debit = toPaisa(mapping.debit ? row[colIndex.get(mapping.debit) ?? -1] : undefined);
-				let credit = toPaisa(mapping.credit ? row[colIndex.get(mapping.credit) ?? -1] : undefined);
+				let debit = toPaisa(mapping.debit ? resolveCell(row, mapping.debit) : undefined);
+				let credit = toPaisa(mapping.credit ? resolveCell(row, mapping.credit) : undefined);
 
 				// Single amount column: positive = credit, negative = debit
 				if (!debit && !credit && mapping.amount) {
-					const amountVal = toPaisa(row[colIndex.get(mapping.amount) ?? -1]);
+					const amountVal = toPaisa(resolveCell(row, mapping.amount));
 					if (amountVal != null) {
 						if (amountVal < 0) {
 							debit = Math.abs(amountVal);
@@ -200,7 +259,7 @@ export const POST: RequestHandler = async ({ request }) => {
 					payee,
 					debit,
 					credit,
-					reference: mapping.reference ? row[colIndex.get(mapping.reference) ?? -1]?.trim() : undefined,
+					reference: mapping.reference ? resolveCell(row, mapping.reference) : undefined,
 					raw
 				});
 			} catch (e) {
