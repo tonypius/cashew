@@ -72,13 +72,15 @@ export interface PdfTemplate {
 	password: string;
 	account: string;
 	columnMapping: {
-		date: number;
-		description: number;
-		debit: number;
-		credit: number;
-		reference: number;
+		date: string;          // "A" or "A-C" (range)
+		description: string;   // "B" or "B-E" (range)
+		debit: string;         // "C" or ""
+		credit: string;        // "D" or ""
+		amount: string;        // "C" or "C-D" (range)
+		reference: string;     // "E" or ""
 	};
 	dateFormat: string;
 	skipRows: number;
+	rowFilter: string;       // regex pattern, e.g. "^\d{1,2}\s" — empty means accept all
 	tags: string;
 }
