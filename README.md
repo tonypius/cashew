@@ -7,12 +7,15 @@ Built with SvelteKit 2, Svelte 5, TypeScript, better-sqlite3, TailwindCSS v4, EC
 ## Features
 
 ### Import
-- Drag-and-drop CSV import
-- Bank profile selector (HDFC Debit, ICICI Credit Card, SBI Account, Custom)
-- Dynamic column mapping — map any CSV columns to date/description/debit/credit/reference
+- Drag-and-drop CSV and PDF import
+- Bank profile selector (HDFC Debit, ICICI Credit Card, SBI Account, Custom) for CSV
+- PDF template system — save column mappings for recurring bank statement formats
+- PDF password support — stored per template, editable on upload
+- Dynamic column mapping — map any columns to date/description/debit/credit/reference
+- Smart PDF text extraction — detects transaction rows by date pattern, handles multi-space and single-space layouts
+- Supports date formats: DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, YYYY-MM-DD, DD Mon YY, DD Mon YYYY
 - Hash-based duplicate detection
 - Per-row error tracking (missing date, no amount, parse failures)
-- PDF import via Docling (table extraction from password-protected statements)
 - Balance validation — all imported transactions enforce double-entry balance-to-zero
 - Progress bar with animated loader during import confirmation
 - Legacy ledger import script (`scripts/import-ledger.ts`) for migrating from other tools
@@ -94,7 +97,7 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 - Monthly budget editor per expense category
 - AI/LLM settings — toggle, Ollama URL, model selector, confidence threshold, connection test
 - AI accuracy stats with progress bar
-- PDF password storage for encrypted statements
+- PDF password storage per template for encrypted statements
 
 ### Advanced
 - Raw ledger viewer/editor — full-height monospace editor with parse warnings
@@ -118,10 +121,10 @@ All expense metrics exclude `#refund` and `#reimbursement` tagged transactions. 
 | Charts | ECharts 6 (all chart types — area, bar, pie, sankey, treemap, gauge, heatmap, forecast) |
 | Database | better-sqlite3 (in-memory, hydrated from ledger) |
 | CSV Parsing | PapaParse |
+| PDF Extraction | pdf-parse v2 (pure Node.js, password support) |
 | AI/LLM | Ollama (local REST API, structured JSON output, qwen2.5-coder) |
-| PDF Extraction | Docling + pypdf (Python subprocess) |
 | Source of Truth | Plain text `.ledger` files (Ledger CLI compatible, `include` directives) |
-| Language | TypeScript (frontend + backend), Python (PDF extraction) |
+| Language | TypeScript (frontend + backend) |
 
 ## Project Structure
 
@@ -147,6 +150,8 @@ cashew/
 	│   │   │   ├── db.ts            # SQLite queries, transaction management
 │   │   │   ├── duplicate.ts     # SHA-256 hash-based duplicate detection
 │   │   │   ├── import.ts        # CSV parsing with bank profiles
+│   │   │   ├── pdf-extract.ts   # PDF text extraction and table parsing
+│   │   │   ├── pdf-templates.ts # PDF template CRUD (data/pdf-templates.json)
 │   │   │   ├── ledger.ts        # Parse/format/write .ledger files
 │   │   │   ├── ollama.ts        # Ollama v2 client + settings + feedback
 │   │   │   ├── recurring.ts     # Recurring transaction detection
@@ -157,8 +162,7 @@ cashew/
 	│       ├── +page.svelte         # Redirects to /analytics
 	│       ├── analytics/           # Analytics Lab (7 tabs: Summary, Cash Flow, Trends, Categories, Recurring, Projections, Vendors)
 │       ├── +layout.svelte       # Nav layout + dark mode
-│       ├── import/              # CSV import (3-step wizard)
-│       │   └── pdf/             # PDF extraction endpoint
+│       ├── import/              # CSV/PDF import (4-step wizard with template support)
 │       ├── transactions/        # Transaction list + tags
 │       ├── review/              # Review inbox (categorize + AI suggestions)
 │       ├── rules/               # Rule manager
@@ -171,12 +175,12 @@ cashew/
 │           ├── anomalies/       # GET spending anomalies
 │           ├── categories/      # CRUD categories
 │           ├── budgets/         # CRUD budgets
+│           ├── pdf-templates/   # CRUD PDF import templates
 │           ├── recurring/       # GET recurring transactions
 │           ├── settings/        # GET/PUT app settings
 │           ├── tags/            # GET/PUT tags
 │           └── ai/suggest/      # POST AI classification
 ├── scripts/
-│   ├── pdf-extract.py           # Docling PDF table extraction
 │   └── import-ledger.ts         # Legacy ledger migration tool
 ├── data/                        # Runtime data (gitignored)
 │   ├── journal.ledger           # Include directives (source of truth entry point)
@@ -185,6 +189,7 @@ cashew/
 │   │   ├── 2025-12.ledger
 │   │   └── ...
 │   ├── rules.rules              # Regex rules
+│   ├── pdf-templates.json       # Saved PDF import templates
 │   ├── categories.json          # Category list
 │   ├── budgets.json             # Budget limits
 │   ├── settings.json            # AI config, PDF password
@@ -205,7 +210,6 @@ cashew/
 ### Prerequisites
 
 - Node.js 18+
-- Python 3.10+ (for PDF import only)
 - [Ollama](https://ollama.com) (for AI categorization, optional)
 
 ### Install
@@ -223,12 +227,6 @@ ollama pull qwen3.5:9b
 ```
 
 Enable AI in Settings after starting the app. The model uses `temperature: 0.0` for deterministic classification and `keep_alive: 5m` for fast follow-up queries.
-
-### PDF Import Dependencies (Optional)
-
-```bash
-pip install pypdf docling pandas openpyxl
-```
 
 ### Legacy Ledger Import
 
@@ -356,6 +354,7 @@ Wise-inspired with lime green (`#9fe870`) accent, pill buttons, 30px card radius
 | Phase 4 | Analytics | Complete | Dashboard KPI cards, Analytics Lab with 6 tabs, Chart.js charts, financial year support, net worth forecasting |
 | Phase 5 | Analytics Revamp | Complete | Merged dashboard into 7-tab analytics, migrated Chart.js → ECharts, fixed net worth/emergency fund/savings rate calculations, added #refund/#reimbursement exclusion across all metrics, info tooltips on every widget, vendors tab |
 | Phase 6 | UX & Data | Complete | Category-aware bulk edit (replace category/bank account independently), multi-file ledger with month-based splitting, directory-based backups, duplicate-account detection |
+| Phase 7 | PDF Import | Complete | PDF bank statement import via pdf-parse, smart text extraction with date-pattern row detection, reusable PDF templates with password support, structured regex for single-space layouts |
 
 ## License
 
