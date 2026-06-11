@@ -32,6 +32,6 @@
 		"chartjs-chart-matrix": "^3.0.4",
 		"echarts": "^6.1.0",
 		"papaparse": "^5.5.3",
-		"pdf-parse": "^2.4.5"
+		"pdfjs-dist": "^6.0.227"
 	}
 }
