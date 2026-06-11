@@ -193,8 +193,17 @@ export const POST: RequestHandler = async ({ request }) => {
 
 		const toPaisa = (v: string | undefined) => {
 			if (!v || v.trim() === '') return undefined;
-			const num = parseFloat(v.replace(/,/g, ''));
-			return isNaN(num) ? undefined : Math.round(num * 100);
+			// Try direct parse first
+			const cleaned = v.replace(/,/g, '');
+			const direct = parseFloat(cleaned);
+			if (!isNaN(direct)) return Math.round(direct * 100);
+			// Extract first number from mixed text (e.g. "KAR 1,200.00" → 120000)
+			const match = cleaned.match(/-?[\d.]+/);
+			if (match) {
+				const num = parseFloat(match[0]);
+				if (!isNaN(num)) return Math.round(num * 100);
+			}
+			return undefined;
 		};
 
 		const errors: { row: number; message: string }[] = [];
