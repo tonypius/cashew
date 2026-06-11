@@ -86,27 +86,21 @@ export function parseRenderedOutput(
 	toPaisa: (v: string) => number | undefined
 ): { date: string; payee: string; debit?: number; credit?: number; reference?: string; raw: Record<string, string> }[] {
 	const transactions: { date: string; payee: string; debit?: number; credit?: number; reference?: string; raw: Record<string, string> }[] = [];
-	const blocks = output.split(/\n\s*\n/);
+	const lines = output.split('\n');
 
-	for (const block of blocks) {
-		const lines = block.split('\n').map(l => l.trimEnd()).filter(l => l.trim());
-		if (lines.length === 0) continue;
+	// Parse by scanning for date-prefixed lines as transaction headers
+	// Accumulate posting lines between headers
+	let currentDate = '';
+	let currentPayee = '';
+	let currentPostings: string[] = [];
 
-		// First line should be: DATE PAYEE
-		const headerMatch = lines[0].trim().match(/^(\d{4}-\d{2}-\d{2})\s+(.*)/);
-		if (!headerMatch) continue;
+	function flushTransaction() {
+		if (!currentDate || !currentPayee) return;
 
-		const date = headerMatch[1];
-		const payee = headerMatch[2].trim();
-
-		// Parse posting lines (lines 2+)
-		// Format: "    Account Name    1234.56 INR" or "    Account Name"
 		let debit: number | undefined;
 		let credit: number | undefined;
 
-		for (let j = 1; j < lines.length; j++) {
-			const line = lines[j].trim();
-			// Try to extract amount: look for a number followed by commodity
+		for (const line of currentPostings) {
 			const amountMatch = line.match(/(-?[\d,]+\.?\d*)\s+(INR|USD|EUR|GBP)?\s*$/);
 			if (amountMatch) {
 				const amountVal = toPaisa(amountMatch[1]);
@@ -116,15 +110,36 @@ export function parseRenderedOutput(
 					} else if (amountVal < 0) {
 						credit = Math.abs(amountVal);
 					}
-					break; // Use the first posting with an amount
+					break;
 				}
 			}
 		}
 
 		if (debit || credit) {
-			transactions.push({ date, payee, debit, credit, raw: {} });
+			transactions.push({ date: currentDate, payee: currentPayee, debit, credit, raw: {} });
 		}
 	}
+
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (!line) continue;
+
+		// Check if this is a new transaction header: YYYY-MM-DD followed by payee
+		const headerMatch = line.match(/^(\d{4}-\d{2}-\d{2})\s+(.*)/);
+		if (headerMatch) {
+			// Flush previous transaction
+			flushTransaction();
+			currentDate = headerMatch[1];
+			currentPayee = headerMatch[2].trim();
+			currentPostings = [];
+		} else {
+			// It's a posting line (indented or not)
+			currentPostings.push(line);
+		}
+	}
+
+	// Flush the last transaction
+	flushTransaction();
 
 	return transactions;
 }

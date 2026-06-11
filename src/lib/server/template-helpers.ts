@@ -41,6 +41,16 @@ function pad2(n: number): string {
  * Register all Handlebars helpers for PDF import template processing.
  * Call with a Handlebars instance created via Handlebars.create().
  */
+function indexToColumnLabel(index: number): string {
+	let label = '';
+	let i = index;
+	while (i >= 0) {
+		label = String.fromCharCode(65 + (i % 26)) + label;
+		i = Math.floor(i / 26) - 1;
+	}
+	return label;
+}
+
 export function registerHelpers(hbs: typeof Handlebars): void {
 	// ---- Date helpers ----
 
@@ -108,8 +118,7 @@ export function registerHelpers(hbs: typeof Handlebars): void {
 			const endIdx = columnToIndex(endCol);
 			const parts: string[] = [];
 			for (let i = startIdx; i <= endIdx; i++) {
-				const label = String.fromCharCode(65 + (i % 26));
-				// For now only handle single-letter columns (A-Z); multi-letter not common in PDF grids
+				const label = indexToColumnLabel(i);
 				const val = (row as any)[label];
 				if (val && String(val).trim()) {
 					parts.push(String(val).trim());
@@ -248,3 +257,4 @@ export function registerHelpers(hbs: typeof Handlebars): void {
 		}
 	);
 }
+
